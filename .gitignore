@@ -1,0 +1,10 @@
+.agents
+agent-guide/
+ORCHESTRATION.md
+AGENTS.md
+/target
+/dist
+__pycache__/
+verification.md
+generated-notes.md
+release-notes.md
