@@ -81,6 +81,7 @@ pub enum ProfileSwitchMode {
     PrevProfile,
     DirectProfile { name: String },
     TogglePause,
+    TogglePopup,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -63,6 +63,27 @@ pub fn normalize_boot_report(
                 other => other,
             };
         }
+    } else if canonicalize_numpad && orig_mods == 0x08 {
+        let mut matched_win_nav = false;
+        for (i, slot) in out[2..8].iter_mut().enumerate() {
+            if aliased[i] {
+                continue;
+            }
+            let mapped = match *slot {
+                0x4F => Some(0x59), // LWin+Right -> KP_1
+                0x51 => Some(0x5B), // LWin+Down -> KP_3
+                0x50 => Some(0x5F), // LWin+Left -> KP_7
+                0x52 => Some(0x61), // LWin+Up -> KP_9
+                _ => None,
+            };
+            if let Some(kp) = mapped {
+                *slot = kp;
+                matched_win_nav = true;
+            }
+        }
+        if matched_win_nav {
+            out[0] &= !0x08;
+        }
     }
 
     Some(out)
@@ -535,14 +556,48 @@ mod tests {
     }
 
     #[test]
+    fn canonicalizes_lwin_arrow_corner_keys_to_keypad() {
+        let cases = [
+            (0x4F, 0x59), // LWin+Right -> KP_1
+            (0x51, 0x5B), // LWin+Down -> KP_3
+            (0x50, 0x5F), // LWin+Left -> KP_7
+            (0x52, 0x61), // LWin+Up -> KP_9
+        ];
+        for (arrow, kp) in cases {
+            assert_eq!(
+                normalize_boot_report(&[0x08, 0, arrow, 0, 0, 0, 0, 0], true, &[]),
+                Some([0x00, 0, kp, 0, 0, 0, 0, 0])
+            );
+            assert_eq!(
+                normalize_boot_report(&[0x08, 0, arrow, 0, 0, 0, 0, 0], false, &[]),
+                Some([0x08, 0, arrow, 0, 0, 0, 0, 0])
+            );
+        }
+        // Explicit hid_aliases still take precedence over built-in corner canonicalization
+        let aliases = vec![HidAlias {
+            mod_mask: 0x08,
+            usage: 0x4F,
+            to_usage: 0x62,
+        }];
+        assert_eq!(
+            normalize_boot_report(&[0x08, 0, 0x4F, 0, 0, 0, 0, 0], true, &aliases),
+            Some([0x00, 0, 0x62, 0, 0, 0, 0, 0])
+        );
+    }
+
+    #[test]
     fn leaves_modified_nav_keys_untouched_without_alias() {
         assert_eq!(
             normalize_boot_report(&[0x02, 0, 0x4F, 0, 0, 0, 0, 0], true, &[]),
             Some([0x02, 0, 0x4F, 0, 0, 0, 0, 0])
         );
         assert_eq!(
-            normalize_boot_report(&[0x08, 0, 0x4F, 0, 0, 0, 0, 0], true, &[]),
-            Some([0x08, 0, 0x4F, 0, 0, 0, 0, 0])
+            normalize_boot_report(&[0x0A, 0, 0x4F, 0, 0, 0, 0, 0], true, &[]),
+            Some([0x0A, 0, 0x4F, 0, 0, 0, 0, 0])
+        );
+        assert_eq!(
+            normalize_boot_report(&[0x08, 0, 0x04, 0, 0, 0, 0, 0], true, &[]),
+            Some([0x08, 0, 0x04, 0, 0, 0, 0, 0])
         );
     }
 

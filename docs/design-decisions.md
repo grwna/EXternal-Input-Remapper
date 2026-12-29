@@ -21,7 +21,7 @@ Trade-offs:
 
 ## 2. Native Win32 UI + WIC + `Shell_NotifyIconW`
 
-The UI uses raw Win32 common controls (`ComCtl32` v6 via embedded manifest), WIC for image decoding, GDI double-buffering for the visual mapper, and native `Shell_NotifyIconW` for the system tray. No Electron, WebView, egui, or `tray-icon` crates. Result: a ~1.2 MB standalone `.exe` with low idle RAM.
+The UI uses raw Win32 common controls (`ComCtl32` v6 via embedded manifest), WIC for image decoding, GDI double-buffering for the visual mapper, and native `Shell_NotifyIconW` for the system tray. The tray quick popup is a topmost native tool window on the tray thread using the same light-theme `COLOR_BTNFACE` background, `Segoe UI` fonts, buttons, and profile combo boxes. No Electron, WebView, egui, or `tray-icon` crates. Result: a standalone `.exe` with low idle RAM.
 
 ## 3. Portable-first storage with explicit AppData fallback
 

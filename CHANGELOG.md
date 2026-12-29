@@ -5,6 +5,27 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-29
+
+### Added
+
+- **Pause Remap** checkbox in the main window top bar, synced with the system tray and emergency pause hotkey.
+- List View reorder bar above the bindings list with Windows icon buttons to toggle sorting bindings A-Z / Z-A and move the selected binding up or down.
+- **TogglePopup** profile-switch action to open or hide the tray quick popup, including while paused.
+- Native light-theme tray quick popup with pause/resume, per-device connection status and profile selectors, and **Open Window**.
+
+### Changed
+
+- Tray tooltip now lists each device on its own newline-separated line.
+- Highlight pressed bindings green in-place in List View instead of prefixing `[PRESSED]` text.
+- Shortened **Ignore NumLock (Numpad)** to **Ignore NumLock**.
+- Changed **Remove Bindings** to a batch toggle mode (`Remove Bindings` / `Finish Removing`) supporting both physical key/button presses and clicking rows/boxes.
+
+### Fixed
+
+- **Ignore NumLock** now also normalizes `LWin + Arrow` corner-key reports (`LWin+Right/Down/Left/Up` -> `KP_1/KP_3/KP_7/KP_9`) sent by some wireless numpads when `NumLock` is off, preventing stray `Win+Arrow` shortcuts from reaching Windows.
+- Suppressed Windows system bell sounds when pressing keys while the `EXIR` window is focused.
+
 ## [0.1.0] - 2026-12-29
 
 Initial release.

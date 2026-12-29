@@ -869,12 +869,22 @@ pub fn spawn_winusb_reader(
                                         .unwrap_or(ResolvedAction::PassThrough);
                                     if is_paused {
                                         match raw_resolved {
-                                            ResolvedAction::Action(
-                                                act @ Action::ProfileSwitch {
-                                                    mode: ProfileSwitchMode::TogglePause,
-                                                    ..
-                                                },
-                                            ) => ResolvedAction::Action(act),
+                                            ResolvedAction::Action(act) => {
+                                                let pause_exempt = matches!(
+                                                    &act,
+                                                    Action::ProfileSwitch { mode, .. }
+                                                        if matches!(
+                                                            mode,
+                                                            ProfileSwitchMode::TogglePause
+                                                                | ProfileSwitchMode::TogglePopup
+                                                        )
+                                                );
+                                                if pause_exempt {
+                                                    ResolvedAction::Action(act)
+                                                } else {
+                                                    ResolvedAction::PassThrough
+                                                }
+                                            }
                                             _ => ResolvedAction::PassThrough,
                                         }
                                     } else {

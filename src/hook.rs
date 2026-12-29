@@ -64,7 +64,7 @@ struct Shared {
     app_config: Arc<RwLock<AppConfig>>,
     config_path: PathBuf,
     has_mouse_config: AtomicBool,
-    has_mouse_toggle_pause: AtomicBool,
+    has_mouse_pause_action: AtomicBool,
     emergency_hotkey_vk: AtomicU16,
     profile_generation: Arc<AtomicU64>,
     start: Instant,
@@ -85,6 +85,7 @@ struct Shared {
     ui_bypass_lr_mouse: Arc<AtomicBool>,
     ui_capture_events: Arc<AtomicBool>,
     ui_visible: Arc<AtomicBool>,
+    popup_visible: Arc<AtomicBool>,
     update_busy: Arc<AtomicBool>,
     update_manual_requested: AtomicBool,
     update_prompt_open: AtomicBool,
@@ -148,10 +149,10 @@ impl Shared {
             .devices
             .values()
             .any(|d| d.kind == ConfigDeviceKind::Mouse);
-        let has_toggle = config_has_mouse_toggle_pause(cfg);
+        let has_pause_action = config_has_mouse_pause_action(cfg);
         self.has_mouse_config.store(has_mouse, Ordering::Relaxed);
-        self.has_mouse_toggle_pause
-            .store(has_toggle, Ordering::Relaxed);
+        self.has_mouse_pause_action
+            .store(has_pause_action, Ordering::Relaxed);
         self.emergency_hotkey_vk
             .store(cfg.settings.emergency_hotkey_vk, Ordering::Relaxed);
     }
@@ -163,27 +164,22 @@ impl Shared {
     }
 
     fn tooltip_text(&self) -> String {
-        if self.paused.load(Ordering::SeqCst) {
-            return format!("{APP_NAME} (paused)");
-        }
-        let summary = self
+        let devices: Vec<(String, String)> = self
             .app_config
             .read()
             .ok()
             .map(|cfg| {
-                let parts: Vec<String> = cfg
-                    .devices
+                cfg.devices
                     .values()
-                    .map(|d| format!("{}: {}", d.display_name, d.active_profile))
-                    .collect();
-                parts.join(" | ")
+                    .map(|d| (d.display_name.clone(), d.active_profile.clone()))
+                    .collect()
             })
             .unwrap_or_default();
-        if summary.is_empty() {
-            APP_NAME.to_string()
-        } else {
-            format!("{APP_NAME} - {summary}")
-        }
+        let refs: Vec<(&str, &str)> = devices
+            .iter()
+            .map(|(name, profile)| (name.as_str(), profile.as_str()))
+            .collect();
+        crate::config::format_tray_tooltip(self.paused.load(Ordering::SeqCst), &refs)
     }
 
     fn emit_ui_event(&self, ev: UiEvent) {
@@ -208,6 +204,15 @@ impl Shared {
         if let Ok(guard) = self.tray.lock() {
             if let Some(tray) = guard.as_ref() {
                 tray.update_tooltip(&tip);
+                tray.refresh_popup();
+            }
+        }
+    }
+
+    fn toggle_tray_popup(&self) {
+        if let Ok(guard) = self.tray.lock() {
+            if let Some(tray) = guard.as_ref() {
+                tray.toggle_popup();
             }
         }
     }
@@ -252,6 +257,10 @@ impl Shared {
     ) {
         if matches!(mode, ProfileSwitchMode::TogglePause) {
             self.toggle_pause("action");
+            return;
+        }
+        if matches!(mode, ProfileSwitchMode::TogglePopup) {
+            self.toggle_tray_popup();
             return;
         }
         let Some(dev_id) = target_device.or(source_device_id) else {
@@ -416,22 +425,78 @@ impl Shared {
     }
 
     fn tray_snapshot(&self) -> TraySnapshot {
-        let devices = self
+        struct PendingDevice {
+            item: TrayDeviceItem,
+            kind: ConfigDeviceKind,
+            interface_path: String,
+            vid: Option<String>,
+            pid: Option<String>,
+        }
+        let pending: Vec<PendingDevice> = self
             .app_config
             .read()
             .ok()
             .map(|cfg| {
                 cfg.devices
                     .iter()
-                    .map(|(id, d)| TrayDeviceItem {
-                        id: id.clone(),
-                        display_name: d.display_name.clone(),
-                        active_profile: d.active_profile.clone(),
-                        profiles: d.ordered_profiles(),
+                    .map(|(id, d)| PendingDevice {
+                        item: TrayDeviceItem {
+                            id: id.clone(),
+                            display_name: d.display_name.clone(),
+                            active_profile: d.active_profile.clone(),
+                            profiles: d.ordered_profiles(),
+                            connected: false,
+                        },
+                        kind: d.kind,
+                        interface_path: d.interface_path.clone(),
+                        vid: d.vid.clone(),
+                        pid: d.pid.clone(),
                     })
                     .collect()
             })
             .unwrap_or_default();
+        let connected_paths = self
+            .connected_winusb_paths
+            .read()
+            .map(|set| set.clone())
+            .unwrap_or_default();
+        let connected_mice: Vec<(String, Option<String>, Option<String>)> = self
+            .registry
+            .lock()
+            .map(|reg| {
+                reg.sorted()
+                    .into_iter()
+                    .filter(|d| d.kind == crate::device::DeviceKind::Mouse)
+                    .map(|d| (d.interface_path.clone(), d.vid.clone(), d.pid.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let devices = pending
+            .into_iter()
+            .map(|mut p| {
+                p.item.connected = match p.kind {
+                    ConfigDeviceKind::WinusbKeyboard => {
+                        !p.interface_path.is_empty()
+                            && connected_paths.contains(&p.interface_path.to_ascii_lowercase())
+                    }
+                    ConfigDeviceKind::Mouse => {
+                        let path_match = !p.interface_path.is_empty()
+                            && connected_mice
+                                .iter()
+                                .any(|(path, _, _)| path.eq_ignore_ascii_case(&p.interface_path));
+                        let vid_pid_match = match (p.vid.as_deref(), p.pid.as_deref()) {
+                            (Some(v), Some(pid)) => connected_mice.iter().any(|(_, mv, mp)| {
+                                mv.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(v))
+                                    && mp.as_deref().is_some_and(|x| x.eq_ignore_ascii_case(pid))
+                            }),
+                            _ => false,
+                        };
+                        path_match || vid_pid_match
+                    }
+                };
+                p.item
+            })
+            .collect();
         TraySnapshot {
             paused: self.paused.load(Ordering::SeqCst),
             startup_enabled: is_startup_enabled(),
@@ -657,16 +722,17 @@ impl Drop for BusyFlagGuard {
     }
 }
 
-fn config_has_mouse_toggle_pause(cfg: &AppConfig) -> bool {
+fn config_has_mouse_pause_action(cfg: &AppConfig) -> bool {
     cfg.devices.values().any(|d| {
         d.kind == ConfigDeviceKind::Mouse
             && d.buttons.iter().any(|b| {
                 matches!(
                     d.profiles.get(&d.active_profile).and_then(|p| p.get(&b.id)),
-                    Some(Action::ProfileSwitch {
-                        mode: ProfileSwitchMode::TogglePause,
-                        ..
-                    })
+                    Some(Action::ProfileSwitch { mode, .. })
+                        if matches!(
+                            mode,
+                            ProfileSwitchMode::TogglePause | ProfileSwitchMode::TogglePopup
+                        )
                 )
             })
     })
@@ -844,9 +910,10 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
     let remap = sh.options.remap.as_ref();
     let test_action = remap.and_then(|_| test_remap_action(ev.trigger));
     let live_mouse = sh.live_config && sh.has_mouse_config.load(Ordering::Relaxed);
-    let has_toggle_pause = sh.live_config && sh.has_mouse_toggle_pause.load(Ordering::Relaxed);
+    let has_pause_action = sh.live_config && sh.has_mouse_pause_action.load(Ordering::Relaxed);
     let ui_capture = sh.live_config && sh.ui_capture_events.load(Ordering::Relaxed);
-    let ui_bypass = sh.ui_bypass_lr_mouse.load(Ordering::Relaxed)
+    let ui_bypass = (sh.ui_bypass_lr_mouse.load(Ordering::Relaxed)
+        || sh.popup_visible.load(Ordering::Relaxed))
         && matches!(
             ev.trigger,
             InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
@@ -855,7 +922,7 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
         && (live_mouse || remap.is_some() || sh.live_config)
         && sh.tracker.lock().unwrap().is_held(ev.trigger);
 
-    if is_paused && !has_toggle_pause && !tracked_release && !ui_capture {
+    if is_paused && !has_pause_action && !tracked_release && !ui_capture {
         return false;
     }
 
@@ -864,7 +931,7 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
         || ui_capture
         || (!is_paused && remap.is_some() && test_action.is_some())
         || (!is_paused && live_mouse)
-        || (is_paused && has_toggle_pause);
+        || (is_paused && has_pause_action);
     if !candidate {
         return false;
     }
@@ -918,18 +985,20 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
                 pending_outs = outs;
                 swallow = true;
             }
-        } else if has_toggle_pause {
+        } else if has_pause_action {
             if let Some(h) = hdevice {
                 if let Some((dev_id, ResolvedAction::Action(act))) =
                     resolve_mouse_live(sh, h, ev.trigger)
                 {
-                    if matches!(
-                        act,
-                        Action::ProfileSwitch {
-                            mode: ProfileSwitchMode::TogglePause,
-                            ..
-                        }
-                    ) {
+                    let pause_action = matches!(
+                        &act,
+                        Action::ProfileSwitch { mode, .. }
+                            if matches!(
+                                mode,
+                                ProfileSwitchMode::TogglePause | ProfileSwitchMode::TogglePopup
+                            )
+                    );
+                    if pause_action {
                         let mut tr = sh.tracker.lock().unwrap();
                         pending_outs = tr.on_event(ev.trigger, true, &act);
                         emit_dev_id = Some(dev_id);
@@ -1389,7 +1458,7 @@ pub fn run(options: Config) -> Result<(), String> {
         .devices
         .values()
         .any(|d| d.kind == ConfigDeviceKind::Mouse);
-    let has_toggle = config_has_mouse_toggle_pause(&loaded);
+    let has_pause_action = config_has_mouse_pause_action(&loaded);
     let emergency_vk = loaded.settings.emergency_hotkey_vk;
     let check_updates_on_startup = loaded.settings.check_updates;
     let enable_tray = options.enable_tray;
@@ -1415,7 +1484,7 @@ pub fn run(options: Config) -> Result<(), String> {
         app_config,
         config_path,
         has_mouse_config: AtomicBool::new(has_mouse),
-        has_mouse_toggle_pause: AtomicBool::new(has_toggle),
+        has_mouse_pause_action: AtomicBool::new(has_pause_action),
         emergency_hotkey_vk: AtomicU16::new(emergency_vk),
         profile_generation: Arc::new(AtomicU64::new(0)),
         start: Instant::now(),
@@ -1436,6 +1505,7 @@ pub fn run(options: Config) -> Result<(), String> {
         ui_bypass_lr_mouse: Arc::new(AtomicBool::new(false)),
         ui_capture_events: Arc::new(AtomicBool::new(false)),
         ui_visible: Arc::new(AtomicBool::new(enable_tray && !start_minimized)),
+        popup_visible: Arc::new(AtomicBool::new(false)),
         update_busy: Arc::new(AtomicBool::new(false)),
         update_manual_requested: AtomicBool::new(false),
         update_prompt_open: AtomicBool::new(false),
@@ -1469,7 +1539,7 @@ pub fn run(options: Config) -> Result<(), String> {
     if enable_tray {
         let snapshot_fn: SnapshotFn = Arc::new(|| shared().tray_snapshot());
         let event_fn: EventFn = Arc::new(|ev| shared().handle_tray_event(ev));
-        match TrayHandle::spawn(snapshot_fn, event_fn) {
+        match TrayHandle::spawn(snapshot_fn, event_fn, Arc::clone(&sh.popup_visible)) {
             Ok(tray) => {
                 tray.update_tooltip(&sh.tooltip_text());
                 if start_minimized {
@@ -1545,6 +1615,9 @@ pub fn run(options: Config) -> Result<(), String> {
                 }),
                 on_request_exit: Arc::new(|| {
                     shared().request_exit();
+                }),
+                on_toggle_pause: Arc::new(|| {
+                    shared().toggle_pause("ui");
                 }),
             };
             match UiHandle::spawn(bridge, !start_minimized) {
