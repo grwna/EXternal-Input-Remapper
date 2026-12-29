@@ -37,6 +37,29 @@ Put `input-remapper.exe` in its own folder (such as `D:\Tools\input-remapper\`) 
 
 Tip: To give every numpad key its own unique shortcut assignable in OBS, Discord, or games without colliding with normal typing, map keys to `F13`-`F24` (or `Ctrl/Shift/Alt + F13..F24`).
 
+## Numpad Normalization & Custom HID Aliases (`WinUSB`)
+
+Some external USB numpads change the HID usages they transmit when their internal `NumLock` state is toggled off (for example, sending `Insert`/`End`/`Down` navigation keys or modifier combos instead of `KP_0`..`KP_9`). Two per-device normalization options handle this before **Learn**, live highlighting, and remapping:
+
+1. **Ignore NumLock (Numpad) (`canonicalize_numpad`):**
+   - Select your `WinUSB` keyboard in the UI and check **Ignore NumLock (Numpad)** (or set `canonicalize_numpad = true` in `config.toml`), then click **Apply**.
+   - Any unmodified standard USB HID navigation usage (`Insert`, `End`, `Down`, `PgDn`, `Left`, `Right`, `Home`, `Up`, `PgUp`, `Delete`) is normalized to its matching keypad usage (`KP_0`..`KP_9`, `KP_Dot`), so accidental `NumLock` presses do not change your bindings.
+2. **Custom HID Aliases (`hid_aliases` in `config.toml`):**
+   - For keyboards whose firmware sends non-standard modifier+key combinations (for example, `LGui + Arrow` on corner keys when `NumLock` is off), add `[[devices.<id>.hid_aliases]]` entries under that device in `config.toml`.
+   - Launch with `--console --debug-input` to inspect the raw 8-byte boot report (`raw=[mod 00 key ...]`). Each alias matches `mod_mask` (modifier byte `report[0]`) and `usage` (key byte), rewrites the key to `to_usage`, and strips `mod_mask` before diffing:
+
+```toml
+[[devices.dev_1.hid_aliases]]
+mod_mask = 0x08  # LGui
+usage = 0x4F     # Right
+to_usage = 0x59  # KP_1
+
+[[devices.dev_1.hid_aliases]]
+mod_mask = 0x08  # LGui
+usage = 0x51     # Down
+to_usage = 0x5B  # KP_3
+```
+
 ## Emergency Pause & Safety Nets
 
 - **Emergency pause hotkey:** Press `Ctrl + Alt + Shift + F12` (configurable in **Settings**) from any keyboard to pause or resume remapping immediately and release all held keys.
@@ -49,8 +72,19 @@ By default, `config.toml` and `assets/` are stored next to `input-remapper.exe` 
 In **Settings** you can:
 - Toggle **Run at startup (`--minimized`)** via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - Toggle tray balloon notifications on profile switch (disabled by default).
+- Toggle **Check for updates on startup** (enabled by default; disable for fully offline operation) or click **Check for Updates...** to check manually.
 - Change the emergency pause hotkey.
 - See the active data folder path, or click **Clear Data...** to wipe `config.toml`, `assets/`, and the startup entry.
+
+## Updates
+
+When **Check for updates on startup** is enabled (`check_updates = true`), `input-remapper` queries GitHub Releases once in the background at launch using Windows native `WinHTTP` over HTTPS. You can also check manually at any time via **Settings -> Check for Updates...** or **Tray -> Check for Updates**.
+
+When a newer version is found:
+1. The app asks for confirmation before downloading.
+2. It downloads both `SHA256SUMS.txt` and the Windows `.exe` release asset over HTTPS (enforcing trusted GitHub hosts on every redirect) and verifies the SHA-256 digest before touching disk.
+3. If the current executable folder is writable (portable mode), the running `.exe` is swapped safely (`.old`/`.new` with automatic rollback on error) and you are prompted to restart; leftover `.old` files are cleaned up on the next launch.
+4. If the executable folder is read-only, the verified binary is saved atomically into `%APPDATA%\input-remapper\` and its path is shown.
 
 ## CLI Flags
 

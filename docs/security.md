@@ -2,7 +2,13 @@
 
 ## Scope & threat model
 
-`input-remapper` is a local desktop utility with no network code, no telemetry, and no auto-updater. All configuration and device images stay on disk.
+`input-remapper` is a local desktop utility with no telemetry. All configuration and device images stay on disk. Its only network functionality is the optional GitHub Releases update checker (`src/updater.rs`), which uses Windows native `WinHTTP` (no third-party networking crates) and can be disabled in **Settings** (`check_updates = false`).
+
+## Update verification
+
+- **HTTPS-only & host allowlist:** Update checks and downloads require TLS 1.2/1.3 (`WinHTTP`) and validate every redirect hop against exact trusted GitHub hosts (`api.github.com`, `github.com`, `objects.githubusercontent.com`, `release-assets.githubusercontent.com`).
+- **Mandatory SHA-256 check:** Updates are refused if `SHA256SUMS.txt` is missing, malformed, or does not match the downloaded `.exe` digest (constant-time comparison).
+- **Explicit user consent:** Automatic startup checks only notify when a newer release exists; downloading and replacing the binary always requires user confirmation.
 
 ## Privilege & anti-cheat posture
 

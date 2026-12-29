@@ -9,7 +9,7 @@ Two separate input paths run side by side:
 1. **External USB keyboards (`WinUSB`):**
    - `src/winusb.rs` discovers devices whose Windows service is `WINUSB` via SetupAPI (`DeviceInterfaceGUIDs` with `GUID_DEVINTERFACE_USB_DEVICE` fallback).
    - Each configured `WinUSB` keyboard gets its own reader thread (`CreateFileW` with `FILE_FLAG_OVERLAPPED`, `WinUsb_Initialize`, best-effort Boot Protocol `SET_PROTOCOL(0)`, `WinUsb_ReadPipe` sized to `MaximumPacketSize` with 100 ms `PIPE_TRANSFER_TIMEOUT`).
-   - `src/hid.rs` diffs 8-byte (and 9-byte report-ID) HID boot reports into key-down/key-up events and maps HID Usage IDs to canonical `(scancode, extended)` triggers and Windows VKs.
+   - `src/hid.rs` normalizes incoming 8-byte (and 9-byte report-ID) HID boot reports (`hid_aliases` and optional `canonicalize_numpad`), diffs them into key-down/key-up events, and maps HID Usage IDs to canonical `(scancode, extended)` triggers and Windows VKs.
    - `WM_DEVICECHANGE` (`DBT_DEVNODES_CHANGED`) automatically reconnects readers after unplug/replug or USB port swaps.
 
 2. **Mice (`WM_INPUT` + `WH_MOUSE_LL`):**
@@ -21,14 +21,15 @@ Two separate input paths run side by side:
 
 | File | Responsibility |
 |---|---|
-| `src/constants.rs` | App name constant, correlation timeout, VK/scancode constants |
+| `src/constants.rs` | App name, version, GitHub repo slug, correlation timeout, VK/scancode constants |
 | `src/input.rs` | Triggers, `Action` enum, `HeldKeyTracker` (hold-through & reverse release), `CorrelationBuffer` |
-| `src/hid.rs` | USB HID boot report differ and Usage ID <-> scancode/VK tables |
+| `src/hid.rs` | USB HID boot report normalization (`canonicalize_numpad`, `hid_aliases`), differ, and Usage ID <-> scancode/VK tables |
 | `src/device.rs` | Raw Input enumeration, `VID`/`PID` parsing, exact path + `VID:PID` fallback registry |
 | `src/winusb.rs` | SetupAPI `WinUSB` enumeration and per-device USB HID reader threads |
 | `src/hook.rs` | Raw Input thread, `WH_KEYBOARD_LL` / `WH_MOUSE_LL`, `SendInput` emitter, hot-plug reconnect |
 | `src/config.rs` | `config.toml` schema, portable-first + AppData fallback resolver, coalescing atomic saver, startup registry, Clear Data |
 | `src/worker.rs` | Background thread executing `ShellCommand` via `CreateProcessW` / COM-initialized `ShellExecuteW` |
+| `src/updater.rs` | Native `WinHTTP` GitHub Releases checker, HTTPS/host-allowlist downloader, pure-Rust SHA-256 verifier, atomic `.old`/`.new` binary swap |
 | `src/tray.rs` | Native `Shell_NotifyIconW` icon, async command queue, context menu, `WM_TASKBARCREATED` recovery |
 | `src/ui/canvas_math.rs` | Pure geometry: aspect-fit, zoom scaling, normalized/pixel conversion, hit-testing, short labels |
 | `src/ui/image.rs` | WIC PNG/BMP/JPG loader (pre-composited PBGRA DIB) and asset copying |
@@ -39,5 +40,5 @@ Two separate input paths run side by side:
 
 ## Threading Rules
 
-- Low-level hook callbacks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) never run disk I/O, `Shell_NotifyIconW`, or `ShellExecuteW`. Config saves go to a coalescing background saver thread, tray updates go through an async `mpsc` + `PostMessageW` queue, and shell commands go to `src/worker.rs`.
+- Low-level hook callbacks (`WH_KEYBOARD_LL`, `WH_MOUSE_LL`) never run disk I/O, network I/O, `Shell_NotifyIconW`, or `ShellExecuteW`. Config saves go to a coalescing background saver thread, tray updates go through an async `mpsc` + `PostMessageW` queue, shell commands go to `src/worker.rs`, and update checks/downloads run on short-lived background threads.
 - `src/ui/mod.rs` drops `RefCell` borrows before any Win32 call that can synchronously re-enter `WNDPROC` or open a modal loop.
