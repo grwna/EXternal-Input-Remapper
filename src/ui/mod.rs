@@ -71,9 +71,9 @@ mod app {
     };
     use windows::Win32::Graphics::Gdi::{
         CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, PtInRect,
-        ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE,
-        DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ, LOGPIXELSY,
-        OUT_DEFAULT_PRECIS, TRANSPARENT,
+        RedrawWindow, ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
+        COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ,
+        LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
     };
     use windows::Win32::System::Com::{
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
@@ -94,12 +94,12 @@ mod app {
         SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
         ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX,
         BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-        CB_RESETCONTENT, CB_SETCURSEL, EN_CHANGE, EN_UPDATE, ES_AUTOHSCROLL, ES_READONLY,
-        GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES, LBN_SELCHANGE,
-        LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT,
-        LB_SETCURSEL, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
-        MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
+        CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, EN_UPDATE,
+        ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES,
+        LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
+        LB_RESETCONTENT, LB_SETCURSEL, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+        MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+        WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY,
         WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
         WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
@@ -1082,7 +1082,7 @@ mod app {
             };
 
             // Top bar
-            let dev_w = (cw - 780).clamp(140, 320);
+            let dev_w = (cw - 810).clamp(140, 320);
             let mut tx = pad;
             mv(self.ctrls.dev_combo, tx, 8, dev_w, 220);
             tx += dev_w + 6;
@@ -1102,7 +1102,7 @@ mod app {
             tx += 102;
             mv(self.ctrls.chk_swallow, tx, 9, 128, 22);
             tx += 134;
-            mv(self.ctrls.chk_canon_numpad, tx, 9, 160, 22);
+            mv(self.ctrls.chk_canon_numpad, tx, 9, 185, 22);
 
             let body_y = top_h + 4;
             let body_h = (ch - top_h - bot_h - 12).max(160);
@@ -1202,6 +1202,15 @@ mod app {
             mv(self.ctrls.btn_settings, cw - 266, by_bar, 82, 28);
             mv(self.ctrls.btn_apply, cw - 178, by_bar, 82, 28);
             mv(self.ctrls.btn_close, cw - 90, by_bar, 82, 28);
+
+            unsafe {
+                let _ = RedrawWindow(
+                    Some(self.hwnd),
+                    None,
+                    None,
+                    RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN,
+                );
+            }
         }
 
         fn save_current_button(&mut self) {
@@ -2690,7 +2699,7 @@ mod app {
                 }
                 WM_GETMINMAXINFO => {
                     let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                    mmi.ptMinTrackSize = POINT { x: 1000, y: 560 };
+                    mmi.ptMinTrackSize = POINT { x: 1020, y: 560 };
                     return LRESULT(0);
                 }
                 WM_CTLCOLORSTATIC => {
@@ -2797,6 +2806,7 @@ mod app {
 
             let class_w = wide(MAIN_CLASS);
             let wc = WNDCLASSW {
+                style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(main_wndproc),
                 hInstance: hinst,
                 hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
@@ -3189,7 +3199,7 @@ mod app {
                     hwnd,
                     font,
                     "STATIC",
-                    "Command:",
+                    "Command or Script File:",
                     WINDOW_STYLE(0),
                     none,
                     0,

@@ -14,21 +14,21 @@ use windows::Win32::Graphics::Gdi::{
     BeginPaint, BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, CreateFontW, CreatePen,
     CreateSolidBrush, DeleteDC, DeleteObject, DrawTextW, EndPaint, FillRect, FrameRect, GetDC,
     GetDeviceCaps, GetStockObject, InvalidateRect, Rectangle, ReleaseDC, RoundRect, SelectObject,
-    SetBkMode, SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchBlt, CLEARTYPE_QUALITY,
-    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT, DT_CENTER, DT_END_ELLIPSIS,
-    DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD,
-    HALFTONE, HFONT, HGDIOBJ, LOGPIXELSY, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-    PS_DASH, PS_SOLID, SRCCOPY, TRANSPARENT,
+    SetBkMode, SetBrushOrgEx, SetStretchBltMode, SetTextColor, StretchBlt, UpdateWindow,
+    CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, DT_CALCRECT, DT_CENTER,
+    DT_END_ELLIPSIS, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DT_WORDBREAK, FF_DONTCARE, FW_NORMAL,
+    FW_SEMIBOLD, HALFTONE, HFONT, HGDIOBJ, LOGPIXELSY, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS,
+    PAINTSTRUCT, PS_DASH, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, VK_DELETE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
-    SetCursor, SetWindowLongPtrW, GWLP_USERDATA, IDC_ARROW, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW,
-    IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
-    WM_SETCURSOR, WNDCLASSW,
+    SetCursor, SetWindowLongPtrW, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDC_CROSS,
+    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, WM_CAPTURECHANGED,
+    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
 };
 
 pub const CANVAS_CLASS: &str = "InputRemapperCanvas";
@@ -156,6 +156,7 @@ pub fn register_canvas_class(hinst: HINSTANCE) -> Result<(), String> {
     let class_w = wide(CANVAS_CLASS);
     unsafe {
         let wc = WNDCLASSW {
+            style: CS_HREDRAW | CS_VREDRAW,
             lpfnWndProc: Some(canvas_wndproc),
             hInstance: hinst,
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
@@ -260,6 +261,7 @@ impl CanvasControl {
             if changed {
                 unsafe {
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
+                    let _ = UpdateWindow(self.hwnd);
                 }
             }
         }
@@ -279,6 +281,7 @@ impl CanvasControl {
             if changed {
                 unsafe {
                     let _ = InvalidateRect(Some(self.hwnd), None, false);
+                    let _ = UpdateWindow(self.hwnd);
                 }
             }
         }
@@ -474,13 +477,13 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
         let is_held = st.held_triggers.contains(&btn.trigger);
 
         let (border_col, pen_w, pill_col) = if is_held {
-            (rgb(34, 197, 94), 3, rgb(20, 83, 45))
+            (rgb(34, 197, 94), 4, rgb(20, 83, 45))
         } else if is_learn {
             (rgb(220, 38, 38), 3, rgb(127, 29, 29))
         } else if is_selected {
-            (rgb(2, 132, 199), 3, rgb(12, 74, 110))
+            (rgb(14, 165, 233), 3, rgb(12, 74, 110))
         } else {
-            (rgb(51, 65, 85), 2, rgb(15, 23, 42))
+            (rgb(96, 165, 250), 2, rgb(15, 23, 42))
         };
 
         let null_br = GetStockObject(NULL_BRUSH);
@@ -491,24 +494,6 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
         let _ = SelectObject(mem_dc, old_br);
         let _ = SelectObject(mem_dc, old_pen);
         let _ = DeleteObject(HGDIOBJ(pen.0));
-
-        if is_held && r.width() > 6 && r.height() > 6 {
-            let glow_pen = CreatePen(PS_SOLID, 1, rgb(134, 239, 172));
-            let old_br2 = SelectObject(mem_dc, null_br);
-            let old_pen2 = SelectObject(mem_dc, glow_pen.into());
-            let _ = RoundRect(
-                mem_dc,
-                r.left + 2,
-                r.top + 2,
-                r.right - 2,
-                r.bottom - 2,
-                4,
-                4,
-            );
-            let _ = SelectObject(mem_dc, old_br2);
-            let _ = SelectObject(mem_dc, old_pen2);
-            let _ = DeleteObject(HGDIOBJ(glow_pen.0));
-        }
 
         let trig_str = format_trigger_short(&btn.trigger);
         let action_str = st
@@ -665,6 +650,10 @@ unsafe extern "system" fn canvas_wndproc(
         let rc = Rc::from_raw(ptr);
         match msg {
             WM_ERASEBKGND => return LRESULT(1),
+            WM_SIZE => {
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                return LRESULT(0);
+            }
             WM_PAINT => {
                 let st = rc.borrow();
                 paint_canvas(hwnd, &st);
