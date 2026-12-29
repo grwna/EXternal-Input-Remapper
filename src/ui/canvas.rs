@@ -32,7 +32,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETCURSOR, WM_SIZE, WNDCLASSW,
 };
 
-pub const CANVAS_CLASS: &str = "InputRemapperCanvas";
+pub const CANVAS_CLASS: &str = "ExirCanvas";
 pub const CANVAS_BG_RGB: (u8, u8, u8) = (236, 239, 244);
 const EDGE_HIT_PX: i32 = 6;
 const PLACEHOLDER_PAD: i32 = 16;

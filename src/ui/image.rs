@@ -146,7 +146,7 @@ fn sanitize_stem(device_id: &str) -> String {
     }
 }
 
-// Copies a selected image into %APPDATA%\input-remapper\assets\<device_id>.<ext>
+// Copies a selected image into %APPDATA%\EXIR\assets\<device_id>.<ext>
 // Returns the relative config path assets/<device_id>.<ext>
 pub fn copy_image_to_assets(
     src: &Path,

@@ -17,7 +17,7 @@ Versions follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`)
 
 Pushing a `v*` tag triggers `.github/workflows/release.yml`:
 1. Runs `.github/workflows/ci.yml` (both Linux GNU and Windows MSVC checks).
-2. Runs `tools/package_release.sh --tag "$GITHUB_REF_NAME"`, which builds the stripped release `.exe`, copies it to `dist/input-remapper-<tag>-x86_64-windows.exe`, and generates `SHA256SUMS.txt` and `SHA512SUMS.txt`.
+2. Runs `tools/package_release.sh --tag "$GITHUB_REF_NAME"`, which builds the stripped release `.exe`, copies it to `dist/exir-<tag>-x86_64-windows.exe`, and generates `SHA256SUMS.txt` and `SHA512SUMS.txt`.
 3. Assembles release notes from `CHANGELOG.md`, GitHub's generated PR list, and `verification.md` via `tools/release_notes.py`.
 4. Creates the GitHub Release (marked pre-release automatically if the tag contains `-`).
 

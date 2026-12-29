@@ -84,13 +84,13 @@ if [[ "$do_build" -eq 1 ]]; then
   cargo build --locked --release --target "$target"
 fi
 
-exe_src="target/$target/release/input-remapper.exe"
+exe_src="target/$target/release/exir.exe"
 [[ -f "$exe_src" ]] || fail "release binary not found at $exe_src"
 
 rm -rf -- "$out_dir"
 mkdir -p -- "$out_dir"
 
-exe_name="input-remapper-${version}-x86_64-windows.exe"
+exe_name="exir-${version}-x86_64-windows.exe"
 cp -- "$exe_src" "$out_dir/$exe_name"
 assets=("$exe_name")
 
@@ -109,6 +109,6 @@ mkdir -p -- "$(dirname -- "$verification_md")"
   echo 'SHA-256 and SHA-512 checksums are published as `SHA256SUMS.txt` and `SHA512SUMS.txt`.'
   echo
   echo '```powershell'
-  echo 'Get-FileHash .\input-remapper-'"$version"'-x86_64-windows.exe -Algorithm SHA256'
+  echo 'Get-FileHash .\exir-'"$version"'-x86_64-windows.exe -Algorithm SHA256'
   echo '```'
 } > "$verification_md"

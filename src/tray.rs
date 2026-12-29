@@ -22,7 +22,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
-pub const TRAY_WINDOW_CLASS: &str = "InputRemapperTrayWindow";
+pub const TRAY_WINDOW_CLASS: &str = "ExirTrayWindow";
 pub const WM_APP_FOCUS_UI: u32 = WM_APP + 1;
 const WM_APP_TRAY_CALLBACK: u32 = WM_APP + 2;
 const WM_APP_QUIT_TRAY: u32 = WM_APP + 3;
@@ -421,7 +421,7 @@ fn tray_thread(
         let hwnd = match CreateWindowExW(
             WINDOW_EX_STYLE(0),
             PCWSTR(class_w.as_ptr()),
-            w!("input-remapper"),
+            w!("EXIR"),
             WS_OVERLAPPEDWINDOW,
             0,
             0,
@@ -442,7 +442,7 @@ fn tray_thread(
         let wm_taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
         let state = Box::new(TrayState {
             wm_taskbar_created,
-            tooltip: RefCell::new("input-remapper".to_string()),
+            tooltip: RefCell::new("EXIR".to_string()),
             cmd_rx,
             snapshot_fn,
             event_fn,
@@ -450,7 +450,7 @@ fn tray_thread(
         let state_ptr = Box::into_raw(state);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_ptr as isize);
 
-        add_tray_icon(hwnd, "input-remapper");
+        add_tray_icon(hwnd, "EXIR");
         let _ = ready.send(Ok(hwnd.0 as isize));
 
         let mut msg = MSG::default();

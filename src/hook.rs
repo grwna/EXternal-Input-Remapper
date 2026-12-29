@@ -1272,7 +1272,7 @@ fn raw_input_thread(debug: bool, ready: mpsc::Sender<Result<u32, String>>) {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let setup = || -> Result<HWND, String> {
             let hinst = GetModuleHandleW(None).map_err(|e| e.to_string())?;
-            let class = w!("InputRemapperRawInput");
+            let class = w!("ExirRawInput");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(raw_wndproc),
                 hInstance: hinst.into(),
@@ -1286,7 +1286,7 @@ fn raw_input_thread(debug: bool, ready: mpsc::Sender<Result<u32, String>>) {
             let hwnd = CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 class,
-                w!("input-remapper"),
+                w!("EXIR"),
                 WS_OVERLAPPEDWINDOW,
                 0,
                 0,

@@ -44,4 +44,4 @@ Run the full check suite manually at any time:
 tools/check.sh all
 ```
 
-On WSL2, the built Windows binary lands at `target/x86_64-pc-windows-gnu/release/input-remapper.exe`.
+On WSL2, the built Windows binary lands at `target/x86_64-pc-windows-gnu/release/exir.exe`.

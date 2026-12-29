@@ -3,10 +3,10 @@
   <assemblyIdentity
     version="0.1.0.0"
     processorArchitecture="*"
-    name="input-remapper"
+    name="EXIR"
     type="win32"
   />
-  <description>input-remapper</description>
+  <description>EXIR - EXternal Input Remapper</description>
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">
     <security>
       <requestedPrivileges>

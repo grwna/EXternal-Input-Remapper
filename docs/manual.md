@@ -20,7 +20,7 @@ To undo this later: open **Device Manager -> Universal Serial Bus devices**, rig
 
 ## Using the UI
 
-Put `input-remapper.exe` in its own folder (such as `D:\Tools\input-remapper\`) and launch it.
+Put `exir.exe` in its own folder (such as `D:\Tools\EXIR\`) and launch it.
 
 1. **Add a device:** Click **Detect Device**, then press a key on a `WinUSB` keyboard or click a mouse button (or pick from the list). Use **Rename** to give it a readable name.
 2. **Add bindings (no image required):**
@@ -68,11 +68,11 @@ to_usage = 0x5B  # KP_3
 ## Emergency Pause & Safety Nets
 
 - **Emergency pause hotkey:** Press `Ctrl + Alt + Shift + F12` (configurable in **Settings**) from any keyboard to pause or resume remapping immediately and release all held keys.
-- **Primary mouse button safety:** Binding `Left` or `Right` mouse click prompts for confirmation and is automatically bypassed whenever the `input-remapper` window or its dialogs are active.
+- **Primary mouse button safety:** Binding `Left` or `Right` mouse click prompts for confirmation and is automatically bypassed whenever the `EXIR` window or its dialogs are active.
 
 ## Data Storage & Settings
 
-By default, `config.toml` and `assets/` are stored next to `input-remapper.exe` (portable mode). If that folder is read-only (for example `C:\Program Files\`), the app shows a **Storage Location Notice** and stores data in `%APPDATA%\input-remapper\`. If `config.toml` fails to parse on startup, the app backs it up to `config.toml.bak` and warns you so your file is never silently overwritten.
+By default, `config.toml` and `assets/` are stored next to `exir.exe` (portable mode). If that folder is read-only (for example `C:\Program Files\`), the app shows a **Storage Location Notice** and stores data in `%APPDATA%\EXIR\`. If `config.toml` fails to parse on startup, the app backs it up to `config.toml.bak` and warns you so your file is never silently overwritten.
 
 In **Settings** you can:
 - Toggle **Run at startup (`--minimized`)** via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
@@ -83,13 +83,13 @@ In **Settings** you can:
 
 ## Updates
 
-When **Check for updates on startup** is enabled (`check_updates = true`), `input-remapper` queries GitHub Releases once in the background at launch using Windows native `WinHTTP` over HTTPS. You can also check manually at any time via **Settings -> Check for Updates...** or **Tray -> Check for Updates**.
+When **Check for updates on startup** is enabled (`check_updates = true`), `EXIR` queries GitHub Releases once in the background at launch using Windows native `WinHTTP` over HTTPS. You can also check manually at any time via **Settings -> Check for Updates...** or **Tray -> Check for Updates**.
 
 When a newer version is found:
 1. The app asks for confirmation before downloading.
 2. It downloads both `SHA256SUMS.txt` and the Windows `.exe` release asset over HTTPS (enforcing trusted GitHub hosts on every redirect) and verifies the SHA-256 digest before touching disk.
 3. If the current executable folder is writable (portable mode), the running `.exe` is swapped safely (`.old`/`.new` with automatic rollback on error) and you are prompted to restart; leftover `.old` files are cleaned up on the next launch.
-4. If the executable folder is read-only, the verified binary is saved atomically into `%APPDATA%\input-remapper\` and its path is shown.
+4. If the executable folder is read-only, the verified binary is saved atomically into `%APPDATA%\EXIR\` and its path is shown.
 
 ## CLI Flags
 

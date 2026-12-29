@@ -622,7 +622,7 @@ mod startup {
     };
 
     const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-    const VALUE_NAME: PCWSTR = w!("input-remapper");
+    const VALUE_NAME: PCWSTR = w!("EXIR");
 
     pub fn is_startup_enabled() -> bool {
         unsafe {
@@ -732,7 +732,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let dir = std::env::temp_dir().join(format!("input-remapper-test-{tag}-{nanos}"));
+        let dir = std::env::temp_dir().join(format!("exir-test-{tag}-{nanos}"));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

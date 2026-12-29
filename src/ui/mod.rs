@@ -107,7 +107,7 @@ mod app {
         WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
-    const MAIN_CLASS: &str = "InputRemapperMain";
+    const MAIN_CLASS: &str = "ExirMain";
     const WM_APP_SHOW_UI: u32 = WM_APP + 10;
     const WM_APP_QUIT_UI: u32 = WM_APP + 11;
     const WM_APP_UI_EVENT: u32 = WM_APP + 12;
@@ -3410,7 +3410,7 @@ mod app {
             let hwnd = match CreateWindowExW(
                 WINDOW_EX_STYLE(0),
                 PCWSTR(class_w.as_ptr()),
-                w!("input-remapper"),
+                w!("EXIR - EXternal Input Remapper"),
                 WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
                 100,
                 80,

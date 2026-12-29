@@ -121,8 +121,7 @@ fn is_windows_exe_asset(name: &str) -> bool {
         return false;
     }
     let lower = name.to_ascii_lowercase();
-    lower == "input-remapper.exe"
-        || (lower.starts_with("input-remapper-") && lower.ends_with("-x86_64-windows.exe"))
+    lower == "exir.exe" || (lower.starts_with("exir-") && lower.ends_with("-x86_64-windows.exe"))
 }
 
 // Minimal recursive-descent JSON value used for GitHub release responses
@@ -1005,12 +1004,12 @@ mod tests {
     fn parses_valid_github_release_json() {
         let json = r#"{
             "tag_name": "v0.2.0",
-            "html_url": "https://github.com/grwna/input-interceptor-working-title/releases/tag/v0.2.0",
+            "html_url": "https://github.com/grwna/EXternal-Input-Remapper/releases/tag/v0.2.0",
             "body": "Notes with \"quotes\" and unicode \u00e9",
             "assets": [
                 {
-                    "name": "input-remapper-0.2.0-x86_64-windows.exe",
-                    "browser_download_url": "https://github.com/grwna/input-interceptor-working-title/releases/download/v0.2.0/input-remapper-0.2.0-x86_64-windows.exe"
+                    "name": "exir-0.2.0-x86_64-windows.exe",
+                    "browser_download_url": "https://github.com/grwna/EXternal-Input-Remapper/releases/download/v0.2.0/exir-0.2.0-x86_64-windows.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -1020,7 +1019,7 @@ mod tests {
         }"#;
         let info = parse_github_release_json(json).unwrap();
         assert_eq!(info.tag_name, "v0.2.0");
-        assert_eq!(info.exe_name, "input-remapper-0.2.0-x86_64-windows.exe");
+        assert_eq!(info.exe_name, "exir-0.2.0-x86_64-windows.exe");
         assert!(info.exe_url.starts_with("https://github.com/"));
         assert!(info
             .sums_url
@@ -1034,8 +1033,8 @@ mod tests {
             "html_url": "https://github.com/a/b/releases/tag/v0.2.0",
             "assets": [
                 {
-                    "name": "input-remapper.exe",
-                    "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/input-remapper.exe"
+                    "name": "exir.exe",
+                    "browser_download_url": "https://github.com/a/b/releases/download/v0.2.0/exir.exe"
                 }
             ]
         }"#;
@@ -1046,8 +1045,8 @@ mod tests {
             "html_url": "https://github.com/a/b/releases/tag/v0.2.0",
             "assets": [
                 {
-                    "name": "input-remapper.exe",
-                    "browser_download_url": "http://github.com/a/b/input-remapper.exe"
+                    "name": "exir.exe",
+                    "browser_download_url": "http://github.com/a/b/exir.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -1062,8 +1061,8 @@ mod tests {
             "html_url": "https://github.com/a/b/releases/tag/v0.2.0",
             "assets": [
                 {
-                    "name": "input-remapper.exe",
-                    "browser_download_url": "https://evil.example/input-remapper.exe"
+                    "name": "exir.exe",
+                    "browser_download_url": "https://evil.example/exir.exe"
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -1143,9 +1142,9 @@ mod tests {
         let upper = abc_hex.to_ascii_uppercase();
         let sums = format!(
             "0000000000000000000000000000000000000000000000000000000000000000  other.exe\r\n\
-             {upper} *input-remapper.exe\r\n"
+             {upper} *exir.exe\r\n"
         );
-        let found = parse_sha256sums(&sums, "input-remapper.exe").unwrap();
+        let found = parse_sha256sums(&sums, "exir.exe").unwrap();
         assert_eq!(found, abc_hex);
         assert!(verify_sha256(b"abc", &upper));
         assert!(!verify_sha256(b"abd", &found));
@@ -1155,10 +1154,8 @@ mod tests {
 
     #[test]
     fn validates_safe_asset_names() {
-        assert!(is_safe_asset_name("input-remapper.exe"));
-        assert!(is_safe_asset_name(
-            "input-remapper-0.2.0-x86_64-windows.exe"
-        ));
+        assert!(is_safe_asset_name("exir.exe"));
+        assert!(is_safe_asset_name("exir-0.2.0-x86_64-windows.exe"));
         assert!(!is_safe_asset_name(""));
         assert!(!is_safe_asset_name("foo..exe"));
         assert!(!is_safe_asset_name("foo."));

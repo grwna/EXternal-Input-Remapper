@@ -1,17 +1,17 @@
 #![allow(linker_messages)]
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use input_remapper::constants::APP_NAME;
+use exir::constants::APP_NAME;
 
 const USAGE: &str = "Usage:
-  input-remapper                         Run with config.toml and system tray
-  input-remapper --minimized             Run minimized to system tray
-  input-remapper --console               Run GUI and system tray with a console log window
-  input-remapper --console --debug-input Run GUI and system tray with verbose input logs
-  input-remapper --list-devices          List detected keyboards and mice
-  input-remapper --debug-input           Log raw and hook input events (CLI only)
-  input-remapper --test-remap VID:PID    Isolate one device and apply the Phase 1 test remap
-  input-remapper --help                  Show this help
+  exir                         Run with config.toml and system tray
+  exir --minimized             Run minimized to system tray
+  exir --console               Run GUI and system tray with a console log window
+  exir --console --debug-input Run GUI and system tray with verbose input logs
+  exir --list-devices          List detected keyboards and mice
+  exir --debug-input           Log raw and hook input events (CLI only)
+  exir --test-remap VID:PID    Isolate one device and apply the Phase 1 test remap
+  exir --help                  Show this help
 
 Test remap: mouse XButton1 -> Enter, keyboard Numpad Enter / Numpad 0 -> Ctrl+Shift+S.
 Emergency pause toggle: Ctrl+Alt+Shift+F12.";
@@ -48,7 +48,7 @@ fn main() {
                     eprintln!("--test-remap requires a VID:PID argument, for example 046D:C31C");
                     std::process::exit(2);
                 };
-                match input_remapper::device::parse_vid_pid_arg(val) {
+                match exir::device::parse_vid_pid_arg(val) {
                     Some(target) => remap = Some(target),
                     None => {
                         eprintln!(
@@ -93,7 +93,7 @@ fn attach_or_alloc_console() {}
 #[cfg(windows)]
 fn list_devices() -> i32 {
     println!("Raw Input Devices (mice & standard keyboards):");
-    let code = match input_remapper::device::enumerate_devices() {
+    let code = match exir::device::enumerate_devices() {
         Ok(reg) => {
             for d in reg.sorted() {
                 println!(
@@ -112,7 +112,7 @@ fn list_devices() -> i32 {
         }
     };
     println!("\nWinUSB Devices (isolated external USB keyboards):");
-    let winusb_devs = input_remapper::winusb::enumerate_winusb_devices();
+    let winusb_devs = exir::winusb::enumerate_winusb_devices();
     if winusb_devs.is_empty() {
         println!("  (none)");
     } else {
@@ -130,14 +130,14 @@ fn list_devices() -> i32 {
 
 #[cfg(windows)]
 fn run_cli_mode(debug: bool, remap: Option<(String, String)>) -> i32 {
-    let cfg = input_remapper::hook::Config {
+    let cfg = exir::hook::Config {
         debug,
         remap,
         enable_tray: false,
         start_minimized: false,
         config_path: None,
     };
-    match input_remapper::hook::run(cfg) {
+    match exir::hook::run(cfg) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("{APP_NAME} failed: {e}");
@@ -166,7 +166,7 @@ fn acquire_single_instance(wait_after_update: bool) -> Result<Option<MutexGuard>
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
 
-    let name = w!("Local\\input-remapper-single-instance");
+    let name = w!("Local\\exir-single-instance");
     let max_attempts = if wait_after_update { 50 } else { 1 };
     for attempt in 0..max_attempts {
         unsafe {
@@ -181,7 +181,7 @@ fn acquire_single_instance(wait_after_update: bool) -> Result<Option<MutexGuard>
             std::thread::sleep(std::time::Duration::from_millis(100));
         }
     }
-    let _ = input_remapper::tray::notify_existing_instance();
+    let _ = exir::tray::notify_existing_instance();
     Ok(None)
 }
 
@@ -198,17 +198,17 @@ fn run_tray_mode(minimized: bool, debug: bool, after_update: bool) -> i32 {
             return 1;
         }
     };
-    input_remapper::updater::cleanup_old_binary(after_update);
-    let path = input_remapper::config::config_path();
+    exir::updater::cleanup_old_binary(after_update);
+    let path = exir::config::config_path();
     println!("{APP_NAME}: loading config from {}", path.display());
-    let cfg = input_remapper::hook::Config {
+    let cfg = exir::hook::Config {
         debug,
         remap: None,
         enable_tray: true,
         start_minimized: minimized,
         config_path: Some(path),
     };
-    match input_remapper::hook::run(cfg) {
+    match exir::hook::run(cfg) {
         Ok(()) => 0,
         Err(e) => {
             eprintln!("{APP_NAME} failed: {e}");

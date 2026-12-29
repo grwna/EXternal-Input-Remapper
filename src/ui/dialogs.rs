@@ -33,7 +33,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
-const DLG_CLASS: &str = "InputRemapperModalDialog";
+const DLG_CLASS: &str = "ExirModalDialog";
 pub const WM_APP_DETECT_EVENT: u32 = WM_APP + 20;
 
 const BST_CHECKED: usize = 1;

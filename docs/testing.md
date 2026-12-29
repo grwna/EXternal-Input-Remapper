@@ -22,7 +22,7 @@ Platform-independent logic is unit-tested via `cargo test --locked`:
 
 Win32 hooks, `WinUSB` hardware reads, WIC rendering, and tray interactions cannot run in headless Linux CI. Before cutting a release, verify on Windows 10/11:
 
-1. **Launch & storage:** Double-click `input-remapper.exe` (no console window); check **Settings** shows `Data folder (Portable): ...`; verify single-instance refocuses the window on second launch; verify `--console` and `--console --debug-input`.
+1. **Launch & storage:** Double-click `exir.exe` (no console window); check **Settings** shows `Data folder (Portable): ...`; verify single-instance refocuses the window on second launch; verify `--console` and `--console --debug-input`.
 2. **List View, Add Bindings & Image View:** On a device without an image, verify it opens in **List View**; click **Add Bindings**, tap several keys/buttons, click **Finish Adding**, verify live `[PRESSED]` feedback and **Remove Binding**; then **Load Image**, toggle **List View / Image View**, test `-`/`Fit`/`+` and trackpad pinch zoom, and toggle **Edit Layout** -> **Done Editing** to move/resize boxes.
 3. **`WinUSB` keyboard:** Detect device, **Learn** keys including `NumLock`, verify live green outline highlight, test **Ignore NumLock (Numpad)** (`canonicalize_numpad`) and `hid_aliases`, test `Key / Chord` hold-through + `F13`-`F24`, `ShellCommand`, `Swallow Unmapped`, unplug/replug reconnect, and confirm the primary keyboard's numpad and `NumLock` stay untouched.
 4. **Mouse:** Detect mouse, **Learn** `XButton1`/`XButton2`, remap to `Enter`, confirm no Browser Back leak on mouse-up, confirm `Left`/`Right` click warning and automatic UI bypass.

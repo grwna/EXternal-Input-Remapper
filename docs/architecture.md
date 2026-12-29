@@ -1,6 +1,6 @@
 # Architecture
 
-`input-remapper` is a single native Win32 Rust binary with zero external runtime DLLs.
+`EXIR` is a single native Win32 Rust binary with zero external runtime DLLs.
 
 ## Input Pipelines
 
@@ -34,9 +34,9 @@ Two separate input paths run side by side:
 | `src/tray.rs` | Native `Shell_NotifyIconW` icon, async command queue, context menu, `WM_TASKBARCREATED` recovery |
 | `src/ui/canvas_math.rs` | Pure geometry: aspect-fit, zoom scaling, auto-grid layout, normalized/pixel conversion, hit-testing, short labels |
 | `src/ui/image.rs` | WIC PNG/BMP/JPG loader (pre-composited PBGRA DIB) and asset copying |
-| `src/ui/canvas.rs` | Double-buffered GDI visual mapper control (`InputRemapperCanvas`) |
+| `src/ui/canvas.rs` | Double-buffered GDI visual mapper control (`ExirCanvas`) |
 | `src/ui/dialogs.rs` | Modal text prompt, Settings, and Detect Device dialogs (monitor work-area centered) |
-| `src/ui/mod.rs` | Dedicated STA thread hosting the three-pane `InputRemapperMain` window (List View / Image View + batch Add Bindings) |
+| `src/ui/mod.rs` | Dedicated STA thread hosting the three-pane `ExirMain` window (List View / Image View + batch Add Bindings) |
 | `src/main.rs` | CLI parsing, `AttachConsole`/`AllocConsole`, single-instance mutex |
 
 ## Threading Rules
