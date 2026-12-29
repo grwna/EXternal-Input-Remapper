@@ -1,7 +1,3 @@
-.agents
-agent-guide/
-ORCHESTRATION.md
-AGENTS.md
 /target
 /dist
 __pycache__/
