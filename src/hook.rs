@@ -1,13 +1,17 @@
 use crate::config::{
-    is_startup_enabled, load_config, set_startup_enabled, AppConfig, ConfigDeviceKind,
-    ConfigSaver, ConfigSaverTrigger, ResolvedAction,
+    is_startup_enabled, load_config, set_startup_enabled, AppConfig, ConfigDeviceKind, ConfigSaver,
+    ConfigSaverTrigger, ResolvedAction,
 };
 use crate::constants::*;
 use crate::device::{device_info_for, enumerate_devices, DeviceRegistry};
 use crate::input::*;
-use crate::tray::{open_folder, EventFn, SnapshotFn, TrayDeviceItem, TrayEvent, TrayHandle, TraySnapshot};
+use crate::tray::{
+    open_folder, EventFn, SnapshotFn, TrayDeviceItem, TrayEvent, TrayHandle, TraySnapshot,
+};
 use crate::ui::{LearnTarget, UiBridge, UiEvent, UiHandle};
-use crate::winusb::{enumerate_winusb_devices, spawn_winusb_reader, OutputEmitter, UiEventTap, WinUsbMode};
+use crate::winusb::{
+    enumerate_winusb_devices, spawn_winusb_reader, OutputEmitter, UiEventTap, WinUsbMode,
+};
 use crate::worker::{ShellJob, WorkerHandle};
 use std::collections::HashSet;
 use std::ffi::c_void;
@@ -29,9 +33,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC_EX, VIRTUAL_KEY,
 };
 use windows::Win32::UI::Input::{
-    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE,
-    RAWINPUTHEADER, RAWKEYBOARD, RAWMOUSE, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RID_INPUT,
-    RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
+    GetRawInputData, RegisterRawInputDevices, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
+    RAWKEYBOARD, RAWMOUSE, RIDEV_DEVNOTIFY, RIDEV_INPUTSINK, RID_INPUT, RIM_TYPEKEYBOARD,
+    RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -78,6 +82,10 @@ struct Shared {
     ui: Mutex<Option<UiHandle>>,
     ui_bypass_lr_mouse: Arc<AtomicBool>,
     ui_capture_events: Arc<AtomicBool>,
+    ui_visible: Arc<AtomicBool>,
+    update_busy: Arc<AtomicBool>,
+    update_manual_requested: AtomicBool,
+    update_prompt_open: AtomicBool,
     learn_target: Arc<RwLock<Option<LearnTarget>>>,
     detect_active: Arc<AtomicBool>,
     active_winusb_paths: Arc<Mutex<HashSet<String>>>,
@@ -131,7 +139,10 @@ impl Shared {
     }
 
     fn sync_config_flags(&self, cfg: &AppConfig) {
-        let has_mouse = cfg.devices.values().any(|d| d.kind == ConfigDeviceKind::Mouse);
+        let has_mouse = cfg
+            .devices
+            .values()
+            .any(|d| d.kind == ConfigDeviceKind::Mouse);
         let has_toggle = config_has_mouse_toggle_pause(cfg);
         self.has_mouse_config.store(has_mouse, Ordering::Relaxed);
         self.has_mouse_toggle_pause
@@ -178,6 +189,15 @@ impl Shared {
         }
     }
 
+    fn emit_ui_event_reliable(&self, ev: UiEvent) -> bool {
+        if let Ok(guard) = self.ui.lock() {
+            if let Some(ui) = guard.as_ref() {
+                return ui.push_event(ev);
+            }
+        }
+        false
+    }
+
     fn update_tray_tooltip(&self) {
         let tip = self.tooltip_text();
         if let Ok(guard) = self.tray.lock() {
@@ -215,7 +235,7 @@ impl Shared {
         let state = if now_paused { "paused" } else { "resumed" };
         self.log(format!("[{source}] remapping {state}"));
         self.update_tray_tooltip();
-        self.emit_ui_event(UiEvent::Refresh);
+        self.emit_ui_event_reliable(UiEvent::Refresh);
         self.maybe_notify(APP_NAME, &format!("Remapping {state}"));
     }
 
@@ -257,7 +277,7 @@ impl Shared {
                 self.request_config_save();
             }
             self.update_tray_tooltip();
-            self.emit_ui_event(UiEvent::Refresh);
+            self.emit_ui_event_reliable(UiEvent::Refresh);
             self.maybe_notify(&display, &format!("Profile: {profile}"));
         } else {
             self.log(format!("[profile] switch failed for device={dev_id}"));
@@ -278,11 +298,8 @@ impl Shared {
                 release_all_held(self);
                 self.spawn_matching_winusb_readers();
                 self.update_tray_tooltip();
-                self.emit_ui_event(UiEvent::Refresh);
-                self.log(format!(
-                    "[config] reloaded {}",
-                    self.config_path.display()
-                ));
+                self.emit_ui_event_reliable(UiEvent::Refresh);
+                self.log(format!("[config] reloaded {}", self.config_path.display()));
                 self.maybe_notify(APP_NAME, "Config reloaded");
             }
             Err(e) => {
@@ -443,6 +460,9 @@ impl Shared {
                 let _ = std::fs::create_dir_all(&dir);
                 open_folder(&dir);
             }
+            TrayEvent::CheckUpdates => {
+                self.spawn_update_check(true);
+            }
             TrayEvent::FocusUi => {
                 if let Ok(guard) = self.ui.lock() {
                     if let Some(ui) = guard.as_ref() {
@@ -451,13 +471,177 @@ impl Shared {
                 }
             }
             TrayEvent::Exit => {
-                let tid = self.hook_thread.load(Ordering::SeqCst);
-                if tid != 0 {
-                    unsafe {
-                        let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+                self.request_exit();
+            }
+        }
+    }
+
+    fn request_exit(&self) {
+        let tid = self.hook_thread.load(Ordering::SeqCst);
+        if tid != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    fn show_ui_window(&self) {
+        if let Ok(guard) = self.ui.lock() {
+            if let Some(ui) = guard.as_ref() {
+                ui.show_and_focus();
+            }
+        }
+    }
+
+    fn show_tray_balloon(&self, title: &str, body: &str) {
+        if let Ok(guard) = self.tray.lock() {
+            if let Some(tray) = guard.as_ref() {
+                tray.show_balloon(title, body);
+            }
+        }
+    }
+
+    fn finish_update_prompt(&self) {
+        if self.update_prompt_open.swap(false, Ordering::SeqCst) {
+            self.update_manual_requested.store(false, Ordering::SeqCst);
+            self.update_busy.store(false, Ordering::SeqCst);
+        }
+    }
+
+    fn spawn_update_check(&self, manual: bool) {
+        if manual {
+            self.update_manual_requested.store(true, Ordering::SeqCst);
+        }
+        if self
+            .update_busy
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            if manual
+                && self
+                    .update_busy
+                    .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok()
+            {
+                // Previous check finished right after setting update_manual_requested
+            } else {
+                if manual {
+                    self.log("[update] check or download already in progress".into());
+                }
+                return;
+            }
+        }
+        let busy = Arc::clone(&self.update_busy);
+        thread::spawn(move || {
+            let mut guard = BusyFlagGuard::new(busy);
+            let sh = shared();
+            let result = crate::updater::check_latest_release();
+            let effective_manual =
+                sh.update_manual_requested.swap(false, Ordering::SeqCst) || manual;
+            match result {
+                Ok(crate::updater::UpdateCheckResult::UpdateAvailable(info)) => {
+                    sh.log(format!("[update] available: {}", info.tag_name));
+                    if !effective_manual && !sh.ui_visible.load(Ordering::SeqCst) {
+                        sh.show_tray_balloon(
+                            "Update Available",
+                            &format!(
+                                "Update available: {} — click Check for Updates in tray to install",
+                                info.tag_name
+                            ),
+                        );
+                    } else {
+                        if effective_manual {
+                            sh.show_ui_window();
+                        }
+                        sh.update_prompt_open.store(true, Ordering::SeqCst);
+                        if sh.emit_ui_event_reliable(UiEvent::UpdateAvailable {
+                            info,
+                            manual: effective_manual,
+                        }) {
+                            guard.disarm();
+                        } else {
+                            sh.update_prompt_open.store(false, Ordering::SeqCst);
+                        }
+                    }
+                }
+                Ok(crate::updater::UpdateCheckResult::UpToDate { current }) => {
+                    sh.log(format!("[update] up to date (v{current})"));
+                    if effective_manual {
+                        sh.show_ui_window();
+                        sh.emit_ui_event_reliable(UiEvent::UpdateUpToDate { current });
+                    }
+                }
+                Err(error) => {
+                    sh.log(format!("[update] check failed: {error}"));
+                    if effective_manual {
+                        sh.show_ui_window();
+                        sh.emit_ui_event_reliable(UiEvent::UpdateCheckError { error });
                     }
                 }
             }
+        });
+    }
+
+    fn spawn_update_install(&self, info: crate::updater::ReleaseInfo) {
+        let from_prompt = self.update_prompt_open.swap(false, Ordering::SeqCst);
+        if !from_prompt
+            && self
+                .update_busy
+                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                .is_err()
+        {
+            self.log("[update] update already in progress".into());
+            return;
+        }
+        self.update_manual_requested.store(false, Ordering::SeqCst);
+        let busy = Arc::clone(&self.update_busy);
+        thread::spawn(move || {
+            let _guard = BusyFlagGuard::new(busy);
+            let sh = shared();
+            let version = info.tag_name.clone();
+            let outcome = crate::updater::download_and_verify_update(&info);
+            match &outcome {
+                Ok(crate::updater::InstallOutcome::ReplacedNeedsRestart { version, .. }) => {
+                    sh.log(format!("[update] installed {version} (SHA-256 verified)"));
+                }
+                Ok(crate::updater::InstallOutcome::SavedToDataDir {
+                    saved_path,
+                    version,
+                }) => {
+                    sh.log(format!(
+                        "[update] saved {version} to {} (SHA-256 verified)",
+                        saved_path.display()
+                    ));
+                }
+                Err(e) => {
+                    sh.log(format!("[update] install failed for {version}: {e}"));
+                }
+            }
+            sh.show_ui_window();
+            sh.emit_ui_event_reliable(UiEvent::UpdateInstallFinished { version, outcome });
+        });
+    }
+}
+
+struct BusyFlagGuard {
+    flag: Arc<AtomicBool>,
+    armed: bool,
+}
+
+impl BusyFlagGuard {
+    fn new(flag: Arc<AtomicBool>) -> Self {
+        Self { flag, armed: true }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for BusyFlagGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.flag.store(false, Ordering::SeqCst);
         }
     }
 }
@@ -519,7 +703,10 @@ fn send_outputs(sh: &Shared, source_device_id: Option<&str>, outputs: &[Output])
         let (vk, mut flags) = match o {
             Output::KeyDown(vk) => (*vk, KEYBD_EVENT_FLAGS(0)),
             Output::KeyUp(vk) => (*vk, KEYEVENTF_KEYUP),
-            Output::ProfileSwitch { mode, target_device } => {
+            Output::ProfileSwitch {
+                mode,
+                target_device,
+            } => {
                 deferred_switches.push((mode.clone(), target_device.clone()));
                 continue;
             }
@@ -629,7 +816,10 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
     let has_toggle_pause = sh.live_config && sh.has_mouse_toggle_pause.load(Ordering::Relaxed);
     let ui_capture = sh.live_config && sh.ui_capture_events.load(Ordering::Relaxed);
     let ui_bypass = sh.ui_bypass_lr_mouse.load(Ordering::Relaxed)
-        && matches!(ev.trigger, InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right));
+        && matches!(
+            ev.trigger,
+            InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
+        );
     let tracked_release = !ev.is_down
         && (live_mouse || remap.is_some() || sh.live_config)
         && sh.tracker.lock().unwrap().is_held(ev.trigger);
@@ -908,7 +1098,12 @@ unsafe fn handle_wm_input(sh: &Shared, lparam: LPARAM) {
     if GetRawInputData(handle, RID_INPUT, None, &mut size, hdr) == u32::MAX || size == 0 {
         return;
     }
-    let mut buf = vec![0u64; (size as usize).max(size_of::<RAWINPUT>()).div_ceil(size_of::<u64>())];
+    let mut buf = vec![
+        0u64;
+        (size as usize)
+            .max(size_of::<RAWINPUT>())
+            .div_ceil(size_of::<u64>())
+    ];
     let r = GetRawInputData(
         handle,
         RID_INPUT,
@@ -987,11 +1182,17 @@ unsafe extern "system" fn raw_wndproc(
                 GIDC_REMOVAL => {
                     let removed = sh.registry.lock().unwrap().remove(handle.0 as isize);
                     if let Some(info) = removed {
-                        sh.log(format!("[device] removed hDevice=0x{:X}", handle.0 as isize));
+                        sh.log(format!(
+                            "[device] removed hDevice=0x{:X}",
+                            handle.0 as isize
+                        ));
                         if sh.live_config {
                             release_all_held(sh);
                         } else if let Some((vid, pid)) = &sh.options.remap {
-                            if info.vid_pid_string().eq_ignore_ascii_case(&format!("{vid}:{pid}")) {
+                            if info
+                                .vid_pid_string()
+                                .eq_ignore_ascii_case(&format!("{vid}:{pid}"))
+                            {
                                 release_all_held(sh);
                             }
                         }
@@ -1047,8 +1248,18 @@ fn raw_input_thread(ready: mpsc::Sender<Result<u32, String>>) {
             .map_err(|e| e.to_string())?;
             let flags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
             let devs = [
-                RAWINPUTDEVICE { usUsagePage: 1, usUsage: 6, dwFlags: flags, hwndTarget: hwnd },
-                RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: flags, hwndTarget: hwnd },
+                RAWINPUTDEVICE {
+                    usUsagePage: 1,
+                    usUsage: 6,
+                    dwFlags: flags,
+                    hwndTarget: hwnd,
+                },
+                RAWINPUTDEVICE {
+                    usUsagePage: 1,
+                    usUsage: 2,
+                    dwFlags: flags,
+                    hwndTarget: hwnd,
+                },
             ];
             RegisterRawInputDevices(&devs, size_of::<RAWINPUTDEVICE>() as u32)
                 .map_err(|e| e.to_string())?;
@@ -1090,7 +1301,10 @@ pub fn run(options: Config) -> Result<(), String> {
         match load_config(&config_path) {
             Ok(c) => c,
             Err(e) => {
-                eprintln!("[config] failed to load {}: {e}; using defaults", config_path.display());
+                eprintln!(
+                    "[config] failed to load {}: {e}; using defaults",
+                    config_path.display()
+                );
                 AppConfig::default()
             }
         }
@@ -1098,9 +1312,13 @@ pub fn run(options: Config) -> Result<(), String> {
         AppConfig::default()
     };
 
-    let has_mouse = loaded.devices.values().any(|d| d.kind == ConfigDeviceKind::Mouse);
+    let has_mouse = loaded
+        .devices
+        .values()
+        .any(|d| d.kind == ConfigDeviceKind::Mouse);
     let has_toggle = config_has_mouse_toggle_pause(&loaded);
     let emergency_vk = loaded.settings.emergency_hotkey_vk;
+    let check_updates_on_startup = loaded.settings.check_updates;
     let enable_tray = options.enable_tray;
     let start_minimized = options.start_minimized;
 
@@ -1144,6 +1362,10 @@ pub fn run(options: Config) -> Result<(), String> {
         ui: Mutex::new(None),
         ui_bypass_lr_mouse: Arc::new(AtomicBool::new(false)),
         ui_capture_events: Arc::new(AtomicBool::new(false)),
+        ui_visible: Arc::new(AtomicBool::new(enable_tray && !start_minimized)),
+        update_busy: Arc::new(AtomicBool::new(false)),
+        update_manual_requested: AtomicBool::new(false),
+        update_prompt_open: AtomicBool::new(false),
         learn_target: Arc::new(RwLock::new(None)),
         detect_active: Arc::new(AtomicBool::new(false)),
         active_winusb_paths: Arc::new(Mutex::new(HashSet::new())),
@@ -1175,9 +1397,8 @@ pub fn run(options: Config) -> Result<(), String> {
             Ok(tray) => {
                 tray.update_tooltip(&sh.tooltip_text());
                 if start_minimized {
-                    if let Some(notice) = crate::config::data_dir_info().fallback_notice.as_deref()
-                    {
-                        tray.show_balloon("Storage Location Notice", notice);
+                    if let Some(notice) = crate::config::take_fallback_notice() {
+                        tray.show_balloon("Storage Location Notice", &notice);
                     }
                 }
                 if let Ok(mut guard) = sh.tray.lock() {
@@ -1196,6 +1417,7 @@ pub fn run(options: Config) -> Result<(), String> {
                 paused: Arc::clone(&sh.paused),
                 ui_bypass_lr_mouse: Arc::clone(&sh.ui_bypass_lr_mouse),
                 ui_capture_events: Arc::clone(&sh.ui_capture_events),
+                ui_visible: Arc::clone(&sh.ui_visible),
                 learn_target: Arc::clone(&sh.learn_target),
                 on_config_applied: Arc::new(|| {
                     let s = shared();
@@ -1225,16 +1447,24 @@ pub fn run(options: Config) -> Result<(), String> {
                         s.spawn_matching_winusb_readers();
                     } else {
                         // Join DetectOnly readers before LiveConfig tries to open the same device
-                        let handles: Vec<_> = s
-                            .detect_winusb_handles
-                            .lock()
-                            .unwrap()
-                            .drain(..)
-                            .collect();
+                        let handles: Vec<_> =
+                            s.detect_winusb_handles.lock().unwrap().drain(..).collect();
                         for h in handles {
                             let _ = h.join();
                         }
                     }
+                }),
+                on_check_updates: Arc::new(|| {
+                    shared().spawn_update_check(true);
+                }),
+                on_start_update_install: Arc::new(|info| {
+                    shared().spawn_update_install(info);
+                }),
+                on_update_prompt_done: Arc::new(|| {
+                    shared().finish_update_prompt();
+                }),
+                on_request_exit: Arc::new(|| {
+                    shared().request_exit();
                 }),
             };
             match UiHandle::spawn(bridge, !start_minimized) {
@@ -1247,6 +1477,9 @@ pub fn run(options: Config) -> Result<(), String> {
                     sh.log(format!("[ui] failed to create UI window: {e}"));
                 }
             }
+        }
+        if check_updates_on_startup {
+            sh.spawn_update_check(false);
         }
     }
 
@@ -1285,13 +1518,15 @@ pub fn run(options: Config) -> Result<(), String> {
                     return Err(e.to_string());
                 }
             };
-            let kb = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(hinst.into()), 0) {
-                Ok(h) => h,
-                Err(e) => {
-                    let _ = SetConsoleCtrlHandler(Some(ctrl_handler), false);
-                    return Err(e.to_string());
-                }
-            };
+            let kb =
+                match SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(hinst.into()), 0)
+                {
+                    Ok(h) => h,
+                    Err(e) => {
+                        let _ = SetConsoleCtrlHandler(Some(ctrl_handler), false);
+                        return Err(e.to_string());
+                    }
+                };
             let ms = match SetWindowsHookExW(WH_MOUSE_LL, Some(mouse_proc), Some(hinst.into()), 0) {
                 Ok(h) => h,
                 Err(e) => {

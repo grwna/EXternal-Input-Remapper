@@ -15,22 +15,40 @@ pub const RI_KEY_E1: u16 = 0x04;
 // Normalizes Raw Input keyboard fields into a unified trigger
 pub fn normalize_raw_key(make_code: u16, flags: u16, vkey: u16) -> KeyTrigger {
     if flags & RI_KEY_E1 != 0 || vkey == VK_PAUSE {
-        KeyTrigger { scancode: SC_NUMLOCK, extended: false }
+        KeyTrigger {
+            scancode: SC_NUMLOCK,
+            extended: false,
+        }
     } else if vkey == VK_NUMLOCK {
-        KeyTrigger { scancode: SC_NUMLOCK, extended: true }
+        KeyTrigger {
+            scancode: SC_NUMLOCK,
+            extended: true,
+        }
     } else {
-        KeyTrigger { scancode: make_code, extended: flags & RI_KEY_E0 != 0 }
+        KeyTrigger {
+            scancode: make_code,
+            extended: flags & RI_KEY_E0 != 0,
+        }
     }
 }
 
 // Normalizes low-level hook keyboard fields into a unified trigger
 pub fn normalize_hook_key(scan_code: u16, extended: bool, vk: u16) -> KeyTrigger {
     if vk == VK_PAUSE {
-        KeyTrigger { scancode: SC_NUMLOCK, extended: false }
+        KeyTrigger {
+            scancode: SC_NUMLOCK,
+            extended: false,
+        }
     } else if vk == VK_NUMLOCK {
-        KeyTrigger { scancode: SC_NUMLOCK, extended: true }
+        KeyTrigger {
+            scancode: SC_NUMLOCK,
+            extended: true,
+        }
     } else {
-        KeyTrigger { scancode: scan_code, extended }
+        KeyTrigger {
+            scancode: scan_code,
+            extended,
+        }
     }
 }
 
@@ -136,8 +154,14 @@ pub fn test_remap_action(trigger: InputTrigger) -> Option<Action> {
     };
     match trigger {
         InputTrigger::Mouse(MouseTrigger::XButton1) => Some(Action::SingleKey { vk: VK_RETURN }),
-        InputTrigger::Key(KeyTrigger { scancode: SC_ENTER, extended: true }) => Some(chord()),
-        InputTrigger::Key(KeyTrigger { scancode: SC_NUMPAD0, extended: false }) => Some(chord()),
+        InputTrigger::Key(KeyTrigger {
+            scancode: SC_ENTER,
+            extended: true,
+        }) => Some(chord()),
+        InputTrigger::Key(KeyTrigger {
+            scancode: SC_NUMPAD0,
+            extended: false,
+        }) => Some(chord()),
         _ => None,
     }
 }
@@ -161,9 +185,18 @@ impl HeldKeyTracker {
         self.held.is_empty()
     }
 
-    pub fn on_event(&mut self, trigger: InputTrigger, is_down: bool, action: &Action) -> Vec<Output> {
+    pub fn on_event(
+        &mut self,
+        trigger: InputTrigger,
+        is_down: bool,
+        action: &Action,
+    ) -> Vec<Output> {
         if trigger.is_wheel() {
-            return if is_down { Self::tap(action) } else { Vec::new() };
+            return if is_down {
+                Self::tap(action)
+            } else {
+                Vec::new()
+            };
         }
         if !is_down {
             return match self.held.iter().position(|(t, _)| *t == trigger) {
@@ -194,7 +227,10 @@ impl HeldKeyTracker {
                 self.held.push((trigger, seq));
                 out
             }
-            Action::ProfileSwitch { mode, target_device } => {
+            Action::ProfileSwitch {
+                mode,
+                target_device,
+            } => {
                 self.held.push((trigger, Vec::new()));
                 vec![Output::ProfileSwitch {
                     mode: mode.clone(),
@@ -219,7 +255,10 @@ impl HeldKeyTracker {
                 out.extend(modifiers.iter().rev().map(|m| Output::KeyUp(*m)));
                 out
             }
-            Action::ProfileSwitch { mode, target_device } => vec![Output::ProfileSwitch {
+            Action::ProfileSwitch {
+                mode,
+                target_device,
+            } => vec![Output::ProfileSwitch {
                 mode: mode.clone(),
                 target_device: target_device.clone(),
             }],
@@ -258,11 +297,19 @@ pub fn mouse_triggers_from_raw(flags: u16, button_data: i16) -> Vec<(MouseTrigge
         .map(|(_, t, d)| (*t, *d))
         .collect();
     if flags & 0x0400 != 0 && button_data != 0 {
-        let t = if button_data > 0 { MouseTrigger::WheelUp } else { MouseTrigger::WheelDown };
+        let t = if button_data > 0 {
+            MouseTrigger::WheelUp
+        } else {
+            MouseTrigger::WheelDown
+        };
         out.push((t, true));
     }
     if flags & 0x0800 != 0 && button_data != 0 {
-        let t = if button_data > 0 { MouseTrigger::HWheelRight } else { MouseTrigger::HWheelLeft };
+        let t = if button_data > 0 {
+            MouseTrigger::HWheelRight
+        } else {
+            MouseTrigger::HWheelLeft
+        };
         out.push((t, true));
     }
     out
@@ -287,12 +334,22 @@ pub fn mouse_trigger_from_hook(msg: u32, mouse_data: u32) -> Option<(MouseTrigge
             };
             Some((t, msg == 0x020B))
         }
-        0x020A if delta != 0 => {
-            Some((if delta > 0 { MouseTrigger::WheelUp } else { MouseTrigger::WheelDown }, true))
-        }
-        0x020E if delta != 0 => {
-            Some((if delta > 0 { MouseTrigger::HWheelRight } else { MouseTrigger::HWheelLeft }, true))
-        }
+        0x020A if delta != 0 => Some((
+            if delta > 0 {
+                MouseTrigger::WheelUp
+            } else {
+                MouseTrigger::WheelDown
+            },
+            true,
+        )),
+        0x020E if delta != 0 => Some((
+            if delta > 0 {
+                MouseTrigger::HWheelRight
+            } else {
+                MouseTrigger::HWheelLeft
+            },
+            true,
+        )),
         _ => None,
     }
 }
@@ -320,7 +377,10 @@ pub struct CorrelationBuffer {
 
 impl CorrelationBuffer {
     pub fn new(window: Duration) -> Self {
-        Self { window, raw: Vec::new() }
+        Self {
+            window,
+            raw: Vec::new(),
+        }
     }
 
     pub fn len(&self) -> usize {
@@ -339,7 +399,8 @@ impl CorrelationBuffer {
     // Drops raw events older than the window relative to now
     pub fn expire(&mut self, now: Instant) {
         let w = self.window;
-        self.raw.retain(|r| now.saturating_duration_since(r.timestamp) <= w);
+        self.raw
+            .retain(|r| now.saturating_duration_since(r.timestamp) <= w);
     }
 
     // Consumes the oldest raw event matching the hook event, returning its hdevice
@@ -356,7 +417,11 @@ impl CorrelationBuffer {
 }
 
 fn abs_diff(a: Instant, b: Instant) -> Duration {
-    if a >= b { a - b } else { b - a }
+    if a >= b {
+        a - b
+    } else {
+        b - a
+    }
 }
 
 #[cfg(test)]
@@ -364,7 +429,10 @@ mod tests {
     use super::*;
 
     fn key(sc: u16) -> InputTrigger {
-        InputTrigger::Key(KeyTrigger { scancode: sc, extended: false })
+        InputTrigger::Key(KeyTrigger {
+            scancode: sc,
+            extended: false,
+        })
     }
 
     fn downs(v: &[Output]) -> Vec<Output> {
@@ -385,7 +453,10 @@ mod tests {
     #[test]
     fn chord_ignores_repeat_and_releases_reverse() {
         let mut t = HeldKeyTracker::new();
-        let a = Action::ModifierChord { modifiers: vec![1, 2], key: 3 };
+        let a = Action::ModifierChord {
+            modifiers: vec![1, 2],
+            key: 3,
+        };
         assert_eq!(
             t.on_event(key(1), true, &a),
             vec![Output::KeyDown(1), Output::KeyDown(2), Output::KeyDown(3)]
@@ -401,14 +472,25 @@ mod tests {
     fn wheel_is_tap() {
         let mut t = HeldKeyTracker::new();
         let w = InputTrigger::Mouse(MouseTrigger::WheelUp);
-        let a = Action::ModifierChord { modifiers: vec![1], key: 2 };
+        let a = Action::ModifierChord {
+            modifiers: vec![1],
+            key: 2,
+        };
         assert_eq!(
             t.on_event(w, true, &a),
-            downs(&[Output::KeyDown(1), Output::KeyDown(2), Output::KeyUp(2), Output::KeyUp(1)])
+            downs(&[
+                Output::KeyDown(1),
+                Output::KeyDown(2),
+                Output::KeyUp(2),
+                Output::KeyUp(1)
+            ])
         );
         assert!(t.is_empty());
         let s = Action::SingleKey { vk: 9 };
-        assert_eq!(t.on_event(w, true, &s), vec![Output::KeyDown(9), Output::KeyUp(9)]);
+        assert_eq!(
+            t.on_event(w, true, &s),
+            vec![Output::KeyDown(9), Output::KeyUp(9)]
+        );
     }
 
     #[test]
@@ -435,7 +517,14 @@ mod tests {
     fn release_all_reverse_order() {
         let mut t = HeldKeyTracker::new();
         t.on_event(key(1), true, &Action::SingleKey { vk: 10 });
-        t.on_event(key(2), true, &Action::ModifierChord { modifiers: vec![20], key: 21 });
+        t.on_event(
+            key(2),
+            true,
+            &Action::ModifierChord {
+                modifiers: vec![20],
+                key: 21,
+            },
+        );
         assert_eq!(
             t.release_all(),
             vec![Output::KeyUp(21), Output::KeyUp(20), Output::KeyUp(10)]
@@ -483,19 +572,40 @@ mod tests {
 
     #[test]
     fn raw_mouse_flags() {
-        assert_eq!(mouse_triggers_from_raw(0x40, 0), vec![(MouseTrigger::XButton1, true)]);
-        assert_eq!(mouse_triggers_from_raw(0x200, 0), vec![(MouseTrigger::XButton2, false)]);
-        assert_eq!(mouse_triggers_from_raw(0x400, -120), vec![(MouseTrigger::WheelDown, true)]);
-        assert_eq!(mouse_triggers_from_raw(0x800, -120), vec![(MouseTrigger::HWheelLeft, true)]);
+        assert_eq!(
+            mouse_triggers_from_raw(0x40, 0),
+            vec![(MouseTrigger::XButton1, true)]
+        );
+        assert_eq!(
+            mouse_triggers_from_raw(0x200, 0),
+            vec![(MouseTrigger::XButton2, false)]
+        );
+        assert_eq!(
+            mouse_triggers_from_raw(0x400, -120),
+            vec![(MouseTrigger::WheelDown, true)]
+        );
+        assert_eq!(
+            mouse_triggers_from_raw(0x800, -120),
+            vec![(MouseTrigger::HWheelLeft, true)]
+        );
         assert!(mouse_triggers_from_raw(0, 0).is_empty());
     }
 
     #[test]
     fn hook_mouse_messages() {
-        assert_eq!(mouse_trigger_from_hook(0x020B, 2 << 16), Some((MouseTrigger::XButton2, true)));
-        assert_eq!(mouse_trigger_from_hook(0x020C, 1 << 16), Some((MouseTrigger::XButton1, false)));
+        assert_eq!(
+            mouse_trigger_from_hook(0x020B, 2 << 16),
+            Some((MouseTrigger::XButton2, true))
+        );
+        assert_eq!(
+            mouse_trigger_from_hook(0x020C, 1 << 16),
+            Some((MouseTrigger::XButton1, false))
+        );
         let down = ((-120i16) as u16 as u32) << 16;
-        assert_eq!(mouse_trigger_from_hook(0x020A, down), Some((MouseTrigger::WheelDown, true)));
+        assert_eq!(
+            mouse_trigger_from_hook(0x020A, down),
+            Some((MouseTrigger::WheelDown, true))
+        );
         assert_eq!(mouse_trigger_from_hook(0x0200, 0), None);
     }
 
@@ -505,24 +615,52 @@ mod tests {
         let mut b = CorrelationBuffer::new(w);
         let t0 = Instant::now();
         let trig = key(5);
-        b.push_raw(RawEvent { hdevice: 7, trigger: trig, is_down: true, timestamp: t0 });
-        let wrong = HookEvent { trigger: trig, is_down: false, timestamp: t0 };
+        b.push_raw(RawEvent {
+            hdevice: 7,
+            trigger: trig,
+            is_down: true,
+            timestamp: t0,
+        });
+        let wrong = HookEvent {
+            trigger: trig,
+            is_down: false,
+            timestamp: t0,
+        };
         assert_eq!(b.take_match(&wrong, t0), None);
-        let hook = HookEvent { trigger: trig, is_down: true, timestamp: t0 + Duration::from_millis(5) };
+        let hook = HookEvent {
+            trigger: trig,
+            is_down: true,
+            timestamp: t0 + Duration::from_millis(5),
+        };
         assert_eq!(b.take_match(&hook, t0 + Duration::from_millis(5)), Some(7));
         assert!(b.is_empty());
 
-        b.push_raw(RawEvent { hdevice: 8, trigger: trig, is_down: true, timestamp: t0 });
+        b.push_raw(RawEvent {
+            hdevice: 8,
+            trigger: trig,
+            is_down: true,
+            timestamp: t0,
+        });
         let late = t0 + Duration::from_millis(50);
-        let hook = HookEvent { trigger: trig, is_down: true, timestamp: late };
+        let hook = HookEvent {
+            trigger: trig,
+            is_down: true,
+            timestamp: late,
+        };
         assert_eq!(b.take_match(&hook, late), None);
         assert_eq!(b.len(), 0);
     }
 
     #[test]
     fn parses_action_toml() {
-        assert_eq!(parse_action("[SingleKey]
-vk = 13").unwrap(), Action::SingleKey { vk: 13 });
+        assert_eq!(
+            parse_action(
+                "[SingleKey]
+vk = 13"
+            )
+            .unwrap(),
+            Action::SingleKey { vk: 13 }
+        );
         assert!(parse_action("nonsense").is_err());
     }
 
@@ -530,7 +668,10 @@ vk = 13").unwrap(), Action::SingleKey { vk: 13 });
     fn test_remap_table() {
         assert!(test_remap_action(InputTrigger::Mouse(MouseTrigger::XButton1)).is_some());
         assert!(test_remap_action(InputTrigger::Mouse(MouseTrigger::Left)).is_none());
-        let np_enter = InputTrigger::Key(KeyTrigger { scancode: SC_ENTER, extended: true });
+        let np_enter = InputTrigger::Key(KeyTrigger {
+            scancode: SC_ENTER,
+            extended: true,
+        });
         assert!(test_remap_action(np_enter).is_some());
         assert!(test_remap_action(key(SC_ENTER)).is_none());
     }
@@ -540,21 +681,39 @@ vk = 13").unwrap(), Action::SingleKey { vk: 13 });
         let raw_numlock = normalize_raw_key(SC_NUMLOCK, 0, VK_NUMLOCK);
         let hook_numlock = normalize_hook_key(SC_NUMLOCK, false, VK_NUMLOCK);
         let hook_numlock_ext = normalize_hook_key(SC_NUMLOCK, true, VK_NUMLOCK);
-        assert_eq!(raw_numlock, KeyTrigger { scancode: SC_NUMLOCK, extended: true });
+        assert_eq!(
+            raw_numlock,
+            KeyTrigger {
+                scancode: SC_NUMLOCK,
+                extended: true
+            }
+        );
         assert_eq!(hook_numlock, raw_numlock);
         assert_eq!(hook_numlock_ext, raw_numlock);
 
         let raw_pause_e1 = normalize_raw_key(0x1D, RI_KEY_E1, VK_PAUSE);
         let raw_pause_flag = normalize_raw_key(0x1D, RI_KEY_E1, 0);
         let hook_pause = normalize_hook_key(SC_NUMLOCK, false, VK_PAUSE);
-        assert_eq!(raw_pause_e1, KeyTrigger { scancode: SC_NUMLOCK, extended: false });
+        assert_eq!(
+            raw_pause_e1,
+            KeyTrigger {
+                scancode: SC_NUMLOCK,
+                extended: false
+            }
+        );
         assert_eq!(raw_pause_flag, raw_pause_e1);
         assert_eq!(hook_pause, raw_pause_e1);
         assert_ne!(raw_numlock, raw_pause_e1);
 
         let raw_lctrl = normalize_raw_key(0x1D, 0, VK_CONTROL);
         let hook_lctrl = normalize_hook_key(0x1D, false, VK_CONTROL);
-        assert_eq!(raw_lctrl, KeyTrigger { scancode: 0x1D, extended: false });
+        assert_eq!(
+            raw_lctrl,
+            KeyTrigger {
+                scancode: 0x1D,
+                extended: false
+            }
+        );
         assert_eq!(hook_lctrl, raw_lctrl);
         assert_ne!(raw_pause_e1, raw_lctrl);
     }

@@ -428,25 +428,73 @@ mod tests {
     #[test]
     fn aspect_fit_letterboxes_and_pillarboxes() {
         let wide = aspect_fit_rect(800, 600, 1600, 800);
-        assert_eq!(wide, PixelRect { left: 0, top: 100, right: 800, bottom: 500 });
+        assert_eq!(
+            wide,
+            PixelRect {
+                left: 0,
+                top: 100,
+                right: 800,
+                bottom: 500
+            }
+        );
 
         let tall = aspect_fit_rect(800, 600, 400, 600);
-        assert_eq!(tall, PixelRect { left: 200, top: 0, right: 600, bottom: 600 });
+        assert_eq!(
+            tall,
+            PixelRect {
+                left: 200,
+                top: 0,
+                right: 600,
+                bottom: 600
+            }
+        );
 
         let zero = aspect_fit_rect(500, 300, 0, 100);
-        assert_eq!(zero, PixelRect { left: 0, top: 0, right: 500, bottom: 300 });
+        assert_eq!(
+            zero,
+            PixelRect {
+                left: 0,
+                top: 0,
+                right: 500,
+                bottom: 300
+            }
+        );
     }
 
     #[test]
     fn scaled_fit_rect_respects_zoom_and_clamps() {
         let fit = scaled_fit_rect(800, 600, 1600, 800, 1.0);
-        assert_eq!(fit, PixelRect { left: 0, top: 100, right: 800, bottom: 500 });
+        assert_eq!(
+            fit,
+            PixelRect {
+                left: 0,
+                top: 100,
+                right: 800,
+                bottom: 500
+            }
+        );
 
         let half = scaled_fit_rect(800, 600, 1600, 800, 0.5);
-        assert_eq!(half, PixelRect { left: 200, top: 200, right: 600, bottom: 400 });
+        assert_eq!(
+            half,
+            PixelRect {
+                left: 200,
+                top: 200,
+                right: 600,
+                bottom: 400
+            }
+        );
 
         let double = scaled_fit_rect(800, 600, 1600, 800, 2.0);
-        assert_eq!(double, PixelRect { left: -400, top: -100, right: 1200, bottom: 700 });
+        assert_eq!(
+            double,
+            PixelRect {
+                left: -400,
+                top: -100,
+                right: 1200,
+                bottom: 700
+            }
+        );
 
         let clamped_low = scaled_fit_rect(800, 600, 1600, 800, 0.05);
         assert_eq!(clamped_low, scaled_fit_rect(800, 600, 1600, 800, MIN_ZOOM));
@@ -460,10 +508,28 @@ mod tests {
 
     #[test]
     fn norm_and_px_round_trip() {
-        let bounds = PixelRect { left: 100, top: 50, right: 500, bottom: 250 };
-        let orig = RectF { x: 0.25, y: 0.5, w: 0.2, h: 0.25 };
+        let bounds = PixelRect {
+            left: 100,
+            top: 50,
+            right: 500,
+            bottom: 250,
+        };
+        let orig = RectF {
+            x: 0.25,
+            y: 0.5,
+            w: 0.2,
+            h: 0.25,
+        };
         let px = norm_to_px(orig, bounds);
-        assert_eq!(px, PixelRect { left: 200, top: 150, right: 280, bottom: 200 });
+        assert_eq!(
+            px,
+            PixelRect {
+                left: 200,
+                top: 150,
+                right: 280,
+                bottom: 200
+            }
+        );
         let back = px_to_norm(px, bounds);
         assert!((back.x - orig.x).abs() < 1e-4);
         assert!((back.y - orig.y).abs() < 1e-4);
@@ -473,8 +539,18 @@ mod tests {
 
     #[test]
     fn px_to_norm_clamps_and_orders() {
-        let bounds = PixelRect { left: 0, top: 0, right: 100, bottom: 100 };
-        let swapped = PixelRect { left: 120, top: 5, right: 120, bottom: 5 };
+        let bounds = PixelRect {
+            left: 0,
+            top: 0,
+            right: 100,
+            bottom: 100,
+        };
+        let swapped = PixelRect {
+            left: 120,
+            top: 5,
+            right: 120,
+            bottom: 5,
+        };
         let n = px_to_norm(swapped, bounds);
         assert!((n.w - MIN_BUTTON_NORM).abs() < 1e-6);
         assert!((n.h - MIN_BUTTON_NORM).abs() < 1e-6);
@@ -484,7 +560,12 @@ mod tests {
 
     #[test]
     fn hit_test_detects_edges_corners_body_and_none() {
-        let r = PixelRect { left: 100, top: 100, right: 200, bottom: 160 };
+        let r = PixelRect {
+            left: 100,
+            top: 100,
+            right: 200,
+            bottom: 160,
+        };
         assert_eq!(hit_test_button(150, 130, r, 6), HitZone::Body);
         assert_eq!(hit_test_button(100, 100, r, 6), HitZone::TopLeft);
         assert_eq!(hit_test_button(200, 100, r, 6), HitZone::TopRight);
@@ -499,7 +580,12 @@ mod tests {
 
     #[test]
     fn drag_resize_clamps_bounds_and_min_size() {
-        let orig = RectF { x: 0.2, y: 0.2, w: 0.3, h: 0.3 };
+        let orig = RectF {
+            x: 0.2,
+            y: 0.2,
+            w: 0.3,
+            h: 0.3,
+        };
         let moved = apply_drag_resize(orig, HitZone::Body, 0.9, -0.5);
         assert!((moved.x - 0.7).abs() < 1e-6);
         assert!((moved.y - 0.0).abs() < 1e-6);
@@ -520,17 +606,35 @@ mod tests {
 
     #[test]
     fn formats_trigger_and_action_labels() {
-        let kp_enter = InputTrigger::Key(KeyTrigger { scancode: 0x1C, extended: true });
+        let kp_enter = InputTrigger::Key(KeyTrigger {
+            scancode: 0x1C,
+            extended: true,
+        });
         assert_eq!(format_trigger_short(&kp_enter), "KP_Ent");
-        let numlk = InputTrigger::Key(KeyTrigger { scancode: 0x45, extended: true });
+        let numlk = InputTrigger::Key(KeyTrigger {
+            scancode: 0x45,
+            extended: true,
+        });
         assert_eq!(format_trigger_short(&numlk), "NumLk");
-        let pause = InputTrigger::Key(KeyTrigger { scancode: 0x45, extended: false });
+        let pause = InputTrigger::Key(KeyTrigger {
+            scancode: 0x45,
+            extended: false,
+        });
         assert_eq!(format_trigger_short(&pause), "Pause");
-        assert_eq!(format_trigger_short(&InputTrigger::Mouse(MouseTrigger::XButton1)), "XB1");
-        assert_eq!(format_trigger_short(&InputTrigger::Mouse(MouseTrigger::WheelUp)), "Whl+");
+        assert_eq!(
+            format_trigger_short(&InputTrigger::Mouse(MouseTrigger::XButton1)),
+            "XB1"
+        );
+        assert_eq!(
+            format_trigger_short(&InputTrigger::Mouse(MouseTrigger::WheelUp)),
+            "Whl+"
+        );
 
         assert_eq!(format_action_short(&Action::NoChange), "No Change");
-        assert_eq!(format_action_short(&Action::SingleKey { vk: VK_RETURN }), "Enter");
+        assert_eq!(
+            format_action_short(&Action::SingleKey { vk: VK_RETURN }),
+            "Enter"
+        );
         assert_eq!(
             format_action_short(&Action::ModifierChord {
                 modifiers: vec![VK_CONTROL, VK_SHIFT],
@@ -540,7 +644,9 @@ mod tests {
         );
         assert_eq!(
             format_action_short(&Action::ProfileSwitch {
-                mode: ProfileSwitchMode::DirectProfile { name: "Gaming".into() },
+                mode: ProfileSwitchMode::DirectProfile {
+                    name: "Gaming".into()
+                },
                 target_device: None,
             }),
             "Gaming"

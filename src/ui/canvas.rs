@@ -20,13 +20,15 @@ use windows::Win32::Graphics::Gdi::{
     HALFTONE, HFONT, HGDIOBJ, LOGPIXELSY, NULL_BRUSH, NULL_PEN, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
     PS_DASH, PS_SOLID, SRCCOPY, TRANSPARENT,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, VK_DELETE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, VK_DELETE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
     SetCursor, SetWindowLongPtrW, GWLP_USERDATA, IDC_ARROW, IDC_CROSS, IDC_SIZEALL, IDC_SIZENESW,
     IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, WM_CAPTURECHANGED, WM_ERASEBKGND, WM_KEYDOWN,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT, WM_SETCURSOR,
-    WNDCLASSW,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_SETCURSOR, WNDCLASSW,
 };
 
 pub const CANVAS_CLASS: &str = "InputRemapperCanvas";
@@ -139,12 +141,12 @@ impl CanvasState {
 
     fn preview_rect_for(&self, id: &str, fallback: RectF) -> RectF {
         match &self.drag {
-            DragMode::Move { id: did, current, .. }
-            | DragMode::Resize { id: did, current, .. }
-                if did == id =>
-            {
-                *current
+            DragMode::Move {
+                id: did, current, ..
             }
+            | DragMode::Resize {
+                id: did, current, ..
+            } if did == id => *current,
             _ => fallback,
         }
     }
@@ -375,7 +377,10 @@ pub fn create_canvas(
         let state_weak = Rc::downgrade(&state_rc);
         let state_raw = Rc::into_raw(state_rc);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, state_raw as isize);
-        Ok(CanvasControl { hwnd, state: state_weak })
+        Ok(CanvasControl {
+            hwnd,
+            state: state_weak,
+        })
     }
 }
 
@@ -440,16 +445,22 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
             let old_font = SelectObject(mem_dc, HGDIOBJ(st.font_title.0));
             let _ = SetBkMode(mem_dc, TRANSPARENT);
             let _ = SetTextColor(mem_dc, rgb(100, 116, 139));
-            let mut msg: Vec<u16> = "No device image loaded.\nUse \"Load Image\" to attach a PNG, BMP, or JPG photo."
-                .encode_utf16()
-                .collect();
+            let mut msg: Vec<u16> =
+                "No device image loaded.\nUse \"Load Image\" to attach a PNG, BMP, or JPG photo."
+                    .encode_utf16()
+                    .collect();
             let mut tr = RECT {
                 left: bounds.left + 12,
                 top: bounds.top + (bounds.height() / 2) - 24,
                 right: bounds.right - 12,
                 bottom: bounds.top + (bounds.height() / 2) + 24,
             };
-            DrawTextW(mem_dc, &mut msg, &mut tr, DT_CENTER | DT_WORDBREAK | DT_NOPREFIX);
+            DrawTextW(
+                mem_dc,
+                &mut msg,
+                &mut tr,
+                DT_CENTER | DT_WORDBREAK | DT_NOPREFIX,
+            );
             let _ = SelectObject(mem_dc, old_font);
         }
     }
@@ -485,7 +496,15 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
             let glow_pen = CreatePen(PS_SOLID, 1, rgb(134, 239, 172));
             let old_br2 = SelectObject(mem_dc, null_br);
             let old_pen2 = SelectObject(mem_dc, glow_pen.into());
-            let _ = RoundRect(mem_dc, r.left + 2, r.top + 2, r.right - 2, r.bottom - 2, 4, 4);
+            let _ = RoundRect(
+                mem_dc,
+                r.left + 2,
+                r.top + 2,
+                r.right - 2,
+                r.bottom - 2,
+                4,
+                4,
+            );
             let _ = SelectObject(mem_dc, old_br2);
             let _ = SelectObject(mem_dc, old_pen2);
             let _ = DeleteObject(HGDIOBJ(glow_pen.0));
@@ -503,16 +522,24 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
         let mut top_meas = RECT::default();
         let mut bot_meas = RECT::default();
         let old_font = SelectObject(mem_dc, HGDIOBJ(st.font_title.0));
-        DrawTextW(mem_dc, &mut top_buf, &mut top_meas, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(
+            mem_dc,
+            &mut top_buf,
+            &mut top_meas,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        );
         let _ = SelectObject(mem_dc, HGDIOBJ(st.font_sub.0));
-        DrawTextW(mem_dc, &mut bot_buf, &mut bot_meas, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+        DrawTextW(
+            mem_dc,
+            &mut bot_buf,
+            &mut bot_meas,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX,
+        );
 
         let top_h = (top_meas.bottom - top_meas.top).max(1);
         let bot_h = (bot_meas.bottom - bot_meas.top).max(1);
         let max_pill_w = (r.width() - 4).max(1);
-        let pill_w = ((top_meas.right - top_meas.left)
-            .max(bot_meas.right - bot_meas.left)
-            + 8)
+        let pill_w = ((top_meas.right - top_meas.left).max(bot_meas.right - bot_meas.left) + 8)
             .min(max_pill_w);
         let pill_h = (top_h + bot_h + 2).min((r.height() - 2).max(1));
         let pill_l = r.left + (r.width() - pill_w) / 2;
@@ -582,7 +609,13 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
         }
     }
 
-    if let DragMode::Create { start_x, start_y, cur_x, cur_y } = st.drag {
+    if let DragMode::Create {
+        start_x,
+        start_y,
+        cur_x,
+        cur_y,
+    } = st.drag
+    {
         let preview = RECT {
             left: start_x.min(cur_x),
             top: start_y.min(cur_y),
@@ -682,7 +715,12 @@ unsafe extern "system" fn canvas_wndproc(
                                     .iter()
                                     .find(|b| b.id == id)
                                     .map(|b| b.rect)
-                                    .unwrap_or(RectF { x: 0.1, y: 0.1, w: 0.1, h: 0.1 });
+                                    .unwrap_or(RectF {
+                                        x: 0.1,
+                                        y: 0.1,
+                                        w: 0.1,
+                                        h: 0.1,
+                                    });
                                 st.selected_id = Some(id.clone());
                                 st.drag = if zone == HitZone::Body {
                                     DragMode::Move {
@@ -740,12 +778,25 @@ unsafe extern "system" fn canvas_wndproc(
                         let bh = bounds.height().max(1) as f32;
 
                         match &mut st.drag {
-                            DragMode::Move { orig, start_x, start_y, current, .. } => {
+                            DragMode::Move {
+                                orig,
+                                start_x,
+                                start_y,
+                                current,
+                                ..
+                            } => {
                                 let dx = (x - *start_x) as f32 / bw;
                                 let dy = (y - *start_y) as f32 / bh;
                                 *current = apply_drag_resize(*orig, HitZone::Body, dx, dy);
                             }
-                            DragMode::Resize { zone, orig, start_x, start_y, current, .. } => {
+                            DragMode::Resize {
+                                zone,
+                                orig,
+                                start_x,
+                                start_y,
+                                current,
+                                ..
+                            } => {
                                 let dx = (x - *start_x) as f32 / bw;
                                 let dy = (y - *start_y) as f32 / bh;
                                 *current = apply_drag_resize(*orig, *zone, dx, dy);
@@ -778,8 +829,12 @@ unsafe extern "system" fn canvas_wndproc(
                     let _ = ReleaseCapture();
                     let mut event_to_emit = None;
                     match drag {
-                        DragMode::Move { id, orig, current, .. }
-                        | DragMode::Resize { id, orig, current, .. } => {
+                        DragMode::Move {
+                            id, orig, current, ..
+                        }
+                        | DragMode::Resize {
+                            id, orig, current, ..
+                        } => {
                             if current != orig {
                                 {
                                     let mut st = rc.borrow_mut();
@@ -787,10 +842,16 @@ unsafe extern "system" fn canvas_wndproc(
                                         b.rect = current;
                                     }
                                 }
-                                event_to_emit = Some(CanvasEvent::RectChanged { id, rect: current });
+                                event_to_emit =
+                                    Some(CanvasEvent::RectChanged { id, rect: current });
                             }
                         }
-                        DragMode::Create { start_x, start_y, cur_x, cur_y } => {
+                        DragMode::Create {
+                            start_x,
+                            start_y,
+                            cur_x,
+                            cur_y,
+                        } => {
                             if (cur_x - start_x).abs() >= 8 && (cur_y - start_y).abs() >= 8 {
                                 let px = PixelRect {
                                     left: start_x,

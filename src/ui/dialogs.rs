@@ -17,6 +17,7 @@ use windows::Win32::Graphics::Gdi::{
     TRANSPARENT,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, GetMessageW,
     GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW,
@@ -30,7 +31,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CLIENTEDGE, WS_EX_DLGMODALFRAME, WS_POPUP,
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 
 const DLG_CLASS: &str = "InputRemapperModalDialog";
 pub const WM_APP_DETECT_EVENT: u32 = WM_APP + 20;
@@ -65,7 +65,12 @@ pub fn wide(s: &str) -> Vec<u16> {
 
 pub fn set_font(hwnd: HWND, font: HFONT) {
     unsafe {
-        let _ = SendMessageW(hwnd, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+        let _ = SendMessageW(
+            hwnd,
+            WM_SETFONT,
+            Some(WPARAM(font.0 as usize)),
+            Some(LPARAM(1)),
+        );
     }
 }
 
@@ -214,7 +219,9 @@ unsafe fn create_ctrl(
         w,
         h,
         Some(parent),
-        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(id as usize as *mut _)),
+        Some(windows::Win32::UI::WindowsAndMessaging::HMENU(
+            id as usize as *mut _,
+        )),
         Some(hinst),
         None,
     )
@@ -367,6 +374,7 @@ pub fn prompt_text_dialog(
 pub struct SettingsOutcome {
     pub saved: bool,
     pub cleared: bool,
+    pub check_updates_requested: bool,
 }
 
 pub fn settings_dialog(
@@ -378,10 +386,15 @@ pub fn settings_dialog(
     let outcome = std::rc::Rc::new(std::cell::RefCell::new(SettingsOutcome {
         saved: false,
         cleared: false,
+        check_updates_requested: false,
     }));
     unsafe {
-        let Ok(dlg) = create_modal_shell(hinst, owner, "Settings", 440, 305) else {
-            return SettingsOutcome { saved: false, cleared: false };
+        let Ok(dlg) = create_modal_shell(hinst, owner, "Settings", 440, 345) else {
+            return SettingsOutcome {
+                saved: false,
+                cleared: false,
+                check_updates_requested: false,
+            };
         };
         let chk_startup = create_ctrl(
             hinst,
@@ -406,10 +419,38 @@ pub fn settings_dialog(
             WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
             WINDOW_EX_STYLE(0),
             16,
-            48,
+            46,
             390,
             22,
             202,
+        );
+        let chk_updates = create_ctrl(
+            hinst,
+            dlg,
+            font,
+            "BUTTON",
+            "Check for updates on startup",
+            WS_TABSTOP | WINDOW_STYLE(BS_AUTOCHECKBOX as u32),
+            WINDOW_EX_STYLE(0),
+            16,
+            74,
+            240,
+            22,
+            205,
+        );
+        let _btn_check_updates = create_ctrl(
+            hinst,
+            dlg,
+            font,
+            "BUTTON",
+            "Check for Updates...",
+            WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
+            WINDOW_EX_STYLE(0),
+            266,
+            71,
+            142,
+            26,
+            206,
         );
         let _hk_lbl = create_ctrl(
             hinst,
@@ -420,7 +461,7 @@ pub fn settings_dialog(
             WINDOW_STYLE(0),
             WINDOW_EX_STYLE(0),
             16,
-            88,
+            114,
             260,
             20,
             0,
@@ -434,14 +475,19 @@ pub fn settings_dialog(
             WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE(CBS_DROPDOWNLIST as u32),
             WINDOW_EX_STYLE(0),
             280,
-            84,
+            110,
             128,
             240,
             203,
         );
         for (_, label) in HOTKEY_CHOICES {
             let lw = wide(label);
-            let _ = SendMessageW(combo_hk, CB_ADDSTRING, Some(WPARAM(0)), Some(LPARAM(lw.as_ptr() as isize)));
+            let _ = SendMessageW(
+                combo_hk,
+                CB_ADDSTRING,
+                Some(WPARAM(0)),
+                Some(LPARAM(lw.as_ptr() as isize)),
+            );
         }
 
         let _btn_clear = create_ctrl(
@@ -453,7 +499,7 @@ pub fn settings_dialog(
             WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
             WINDOW_EX_STYLE(0),
             16,
-            132,
+            158,
             120,
             28,
             204,
@@ -467,7 +513,7 @@ pub fn settings_dialog(
             WINDOW_STYLE(0),
             WINDOW_EX_STYLE(0),
             144,
-            136,
+            162,
             270,
             32,
             0,
@@ -488,7 +534,7 @@ pub fn settings_dialog(
             WINDOW_STYLE(0),
             WINDOW_EX_STYLE(0),
             16,
-            174,
+            202,
             396,
             34,
             0,
@@ -502,7 +548,7 @@ pub fn settings_dialog(
             WS_TABSTOP | WINDOW_STYLE(BS_DEFPUSHBUTTON as u32),
             WINDOW_EX_STYLE(0),
             242,
-            222,
+            258,
             78,
             28,
             1,
@@ -516,21 +562,46 @@ pub fn settings_dialog(
             WS_TABSTOP | WINDOW_STYLE(BS_PUSHBUTTON as u32),
             WINDOW_EX_STYLE(0),
             330,
-            222,
+            258,
             78,
             28,
             2,
         );
 
         let load_values = move |cfg: &AppConfig| {
-            let startup_state = if is_startup_enabled() { BST_CHECKED } else { BST_UNCHECKED };
-            let _ = SendMessageW(chk_startup, BM_SETCHECK, Some(WPARAM(startup_state)), Some(LPARAM(0)));
+            let startup_state = if is_startup_enabled() {
+                BST_CHECKED
+            } else {
+                BST_UNCHECKED
+            };
+            let _ = SendMessageW(
+                chk_startup,
+                BM_SETCHECK,
+                Some(WPARAM(startup_state)),
+                Some(LPARAM(0)),
+            );
             let notify_state = if cfg.settings.tray_notifications {
                 BST_CHECKED
             } else {
                 BST_UNCHECKED
             };
-            let _ = SendMessageW(chk_notify, BM_SETCHECK, Some(WPARAM(notify_state)), Some(LPARAM(0)));
+            let _ = SendMessageW(
+                chk_notify,
+                BM_SETCHECK,
+                Some(WPARAM(notify_state)),
+                Some(LPARAM(0)),
+            );
+            let updates_state = if cfg.settings.check_updates {
+                BST_CHECKED
+            } else {
+                BST_UNCHECKED
+            };
+            let _ = SendMessageW(
+                chk_updates,
+                BM_SETCHECK,
+                Some(WPARAM(updates_state)),
+                Some(LPARAM(0)),
+            );
             let idx = HOTKEY_CHOICES
                 .iter()
                 .position(|(vk, _)| *vk == cfg.settings.emergency_hotkey_vk)
@@ -552,6 +623,10 @@ pub fn settings_dialog(
                     return false;
                 }
                 match id {
+                    206 => {
+                        out_cb.borrow_mut().check_updates_requested = true;
+                        true
+                    }
                     204 => {
                         let ans = MessageBoxW(
                             Some(dlg),
@@ -580,17 +655,33 @@ pub fn settings_dialog(
                         false
                     }
                     1 => {
-                        let startup =
-                            SendMessageW(chk_startup, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0)))
-                                .0 as usize
-                                == BST_CHECKED;
+                        let startup = SendMessageW(
+                            chk_startup,
+                            BM_GETCHECK,
+                            Some(WPARAM(0)),
+                            Some(LPARAM(0)),
+                        )
+                        .0 as usize
+                            == BST_CHECKED;
                         let notify =
                             SendMessageW(chk_notify, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0)))
                                 .0 as usize
                                 == BST_CHECKED;
-                        let sel =
-                            SendMessageW(combo_hk, CB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0)))
-                                .0 as isize;
+                        let updates = SendMessageW(
+                            chk_updates,
+                            BM_GETCHECK,
+                            Some(WPARAM(0)),
+                            Some(LPARAM(0)),
+                        )
+                        .0 as usize
+                            == BST_CHECKED;
+                        let sel = SendMessageW(
+                            combo_hk,
+                            CB_GETCURSEL,
+                            Some(WPARAM(0)),
+                            Some(LPARAM(0)),
+                        )
+                        .0 as isize;
                         let vk = if sel >= 0 && (sel as usize) < HOTKEY_CHOICES.len() {
                             HOTKEY_CHOICES[sel as usize].0
                         } else {
@@ -608,6 +699,7 @@ pub fn settings_dialog(
                         if let Ok(mut cfg) = cfg_arc.write() {
                             cfg.settings.tray_notifications = notify;
                             cfg.settings.emergency_hotkey_vk = vk;
+                            cfg.settings.check_updates = updates;
                         }
                         saver.request_save();
                         (on_applied)();
@@ -627,6 +719,7 @@ pub fn settings_dialog(
     SettingsOutcome {
         saved: o.saved,
         cleared: o.cleared,
+        check_updates_requested: o.check_updates_requested,
     }
 }
 
@@ -746,9 +839,7 @@ pub fn detect_device_dialog(
             font,
             "LISTBOX",
             "",
-            WS_TABSTOP
-                | WS_VSCROLL
-                | WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32),
+            WS_TABSTOP | WS_VSCROLL | WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32),
             WS_EX_CLIENTEDGE,
             14,
             52,
@@ -855,9 +946,8 @@ pub fn detect_device_dialog(
                         false
                     }
                     1 => {
-                        let sel =
-                            SendMessageW(list, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0
-                                as isize;
+                        let sel = SendMessageW(list, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0)))
+                            .0 as isize;
                         if sel >= 0 {
                             if let Some(c) = choices_cmd.borrow().get(sel as usize) {
                                 *res_cmd.borrow_mut() = Some(c.clone());

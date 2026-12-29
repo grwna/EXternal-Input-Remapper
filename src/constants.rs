@@ -1,6 +1,8 @@
 use std::time::Duration;
 
 pub const APP_NAME: &str = "input-remapper";
+pub const GITHUB_REPO: &str = "grwna/input-interceptor-working-title";
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Maximum gap between a Raw Input event and its low-level hook counterpart
 pub const CORRELATION_TIMEOUT: Duration = Duration::from_millis(20);

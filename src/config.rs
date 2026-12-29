@@ -24,6 +24,10 @@ fn default_emergency_hotkey_vk() -> u16 {
     VK_F12
 }
 
+fn default_check_updates() -> bool {
+    true
+}
+
 fn default_profile_name() -> String {
     "Default".to_string()
 }
@@ -50,7 +54,10 @@ fn platform_appdata_dir() -> PathBuf {
 
 fn probe_dir_writable(dir: &Path) -> bool {
     let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
-    let probe = dir.join(format!(".{APP_NAME}-probe.{}.{seq}.tmp", std::process::id()));
+    let probe = dir.join(format!(
+        ".{APP_NAME}-probe.{}.{seq}.tmp",
+        std::process::id()
+    ));
     match File::create(&probe) {
         Ok(f) => {
             drop(f);
@@ -128,6 +135,8 @@ pub struct AppSettings {
     pub tray_notifications: bool,
     #[serde(default = "default_emergency_hotkey_vk")]
     pub emergency_hotkey_vk: u16,
+    #[serde(default = "default_check_updates")]
+    pub check_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -135,8 +144,16 @@ impl Default for AppSettings {
         Self {
             tray_notifications: false,
             emergency_hotkey_vk: VK_F12,
+            check_updates: true,
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HidAlias {
+    pub mod_mask: u8,
+    pub usage: u8,
+    pub to_usage: u8,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,6 +193,10 @@ pub struct DeviceConfig {
     pub image_path: Option<String>,
     #[serde(default)]
     pub swallow_unmapped: bool,
+    #[serde(default)]
+    pub canonicalize_numpad: bool,
+    #[serde(default)]
+    pub hid_aliases: Vec<HidAlias>,
     #[serde(default = "default_profile_name")]
     pub active_profile: String,
     #[serde(default)]
@@ -228,9 +249,11 @@ impl AppConfig {
         vid: Option<&str>,
         pid: Option<&str>,
     ) -> Option<(String, bool)> {
-        if let Some((id, _)) = self.devices.iter().find(|(_, d)| {
-            d.kind == kind && d.interface_path.eq_ignore_ascii_case(interface_path)
-        }) {
+        if let Some((id, _)) = self
+            .devices
+            .iter()
+            .find(|(_, d)| d.kind == kind && d.interface_path.eq_ignore_ascii_case(interface_path))
+        {
             return Some((id.clone(), false));
         }
         let (vid, pid) = (vid?, pid?);
@@ -238,8 +261,12 @@ impl AppConfig {
             .iter()
             .find(|(_, d)| {
                 d.kind == kind
-                    && d.vid.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(vid))
-                    && d.pid.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(pid))
+                    && d.vid
+                        .as_deref()
+                        .is_some_and(|v| v.eq_ignore_ascii_case(vid))
+                    && d.pid
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(pid))
             })
             .map(|(id, _)| (id.clone(), true))
     }
@@ -296,7 +323,9 @@ impl AppConfig {
                 let next_idx = match (mode, current) {
                     (ProfileSwitchMode::NextProfile, Some(i)) => (i + 1) % order.len(),
                     (ProfileSwitchMode::NextProfile, None) => 0,
-                    (ProfileSwitchMode::PrevProfile, Some(i)) => (i + order.len() - 1) % order.len(),
+                    (ProfileSwitchMode::PrevProfile, Some(i)) => {
+                        (i + order.len() - 1) % order.len()
+                    }
                     (ProfileSwitchMode::PrevProfile, None) => order.len() - 1,
                     _ => unreachable!(),
                 };
@@ -314,8 +343,7 @@ pub fn load_config(path: &Path) -> Result<AppConfig, String> {
     }
     let text = fs::read_to_string(path)
         .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
-    toml::from_str(&text)
-        .map_err(|e| format!("failed to parse config {}: {e}", path.display()))
+    toml::from_str(&text).map_err(|e| format!("failed to parse config {}: {e}", path.display()))
 }
 
 fn temp_sibling_path(path: &Path) -> PathBuf {
@@ -338,8 +366,8 @@ pub fn save_config_atomic(path: &Path, config: &AppConfig) -> Result<(), String>
                 .map_err(|e| format!("failed to create dir {}: {e}", parent.display()))?;
         }
     }
-    let text = toml::to_string_pretty(config)
-        .map_err(|e| format!("failed to serialize config: {e}"))?;
+    let text =
+        toml::to_string_pretty(config).map_err(|e| format!("failed to serialize config: {e}"))?;
     let tmp = temp_sibling_path(path);
     let write_res = (|| -> Result<(), String> {
         let mut file = File::create(&tmp)
@@ -479,14 +507,25 @@ fn replace_file(tmp: &Path, dst: &Path) -> Result<(), String> {
             PCWSTR(dst_w.as_ptr()),
             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
         )
-        .map_err(|e| format!("MoveFileExW failed ({} -> {}): {e}", tmp.display(), dst.display()))
+        .map_err(|e| {
+            format!(
+                "MoveFileExW failed ({} -> {}): {e}",
+                tmp.display(),
+                dst.display()
+            )
+        })
     }
 }
 
 #[cfg(not(windows))]
 fn replace_file(tmp: &Path, dst: &Path) -> Result<(), String> {
-    fs::rename(tmp, dst)
-        .map_err(|e| format!("rename failed ({} -> {}): {e}", tmp.display(), dst.display()))
+    fs::rename(tmp, dst).map_err(|e| {
+        format!(
+            "rename failed ({} -> {}): {e}",
+            tmp.display(),
+            dst.display()
+        )
+    })
 }
 
 #[cfg(windows)]
@@ -496,8 +535,8 @@ mod startup {
     use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows::Win32::System::Registry::{
         RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE,
-        REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
+        RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_OPTION_NON_VOLATILE,
+        REG_SZ, REG_VALUE_TYPE,
     };
 
     const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
@@ -589,8 +628,7 @@ pub fn clear_app_data(dir: &Path) -> Result<(), String> {
     }
     let cfg = dir.join("config.toml");
     if cfg.exists() {
-        fs::remove_file(&cfg)
-            .map_err(|e| format!("failed to remove {}: {e}", cfg.display()))?;
+        fs::remove_file(&cfg).map_err(|e| format!("failed to remove {}: {e}", cfg.display()))?;
     }
     let assets = dir.join("assets");
     if assets.exists() {
@@ -669,6 +707,12 @@ mod tests {
             pid: Some("C31C".into()),
             image_path: Some("assets/numpad.png".into()),
             swallow_unmapped: true,
+            canonicalize_numpad: true,
+            hid_aliases: vec![HidAlias {
+                mod_mask: 0x08,
+                usage: 0x4F,
+                to_usage: 0x59,
+            }],
             active_profile: "Default".into(),
             profile_order: vec!["Default".into(), "Gaming".into()],
             buttons: vec![
@@ -679,7 +723,12 @@ mod tests {
                         scancode: 0x1C,
                         extended: true,
                     }),
-                    rect: RectF { x: 0.1, y: 0.2, w: 0.3, h: 0.4 },
+                    rect: RectF {
+                        x: 0.1,
+                        y: 0.2,
+                        w: 0.3,
+                        h: 0.4,
+                    },
                 },
                 ButtonConfig {
                     id: "btn_b".into(),
@@ -688,7 +737,12 @@ mod tests {
                         scancode: 0x52,
                         extended: false,
                     }),
-                    rect: RectF { x: 0.5, y: 0.2, w: 0.2, h: 0.2 },
+                    rect: RectF {
+                        x: 0.5,
+                        y: 0.2,
+                        w: 0.2,
+                        h: 0.2,
+                    },
                 },
                 ButtonConfig {
                     id: "btn_c".into(),
@@ -697,7 +751,12 @@ mod tests {
                         scancode: 0x4F,
                         extended: false,
                     }),
-                    rect: RectF { x: 0.1, y: 0.6, w: 0.2, h: 0.2 },
+                    rect: RectF {
+                        x: 0.1,
+                        y: 0.6,
+                        w: 0.2,
+                        h: 0.2,
+                    },
                 },
             ],
             profiles: kb_profiles,
@@ -722,13 +781,20 @@ mod tests {
             pid: Some("0084".into()),
             image_path: None,
             swallow_unmapped: false,
+            canonicalize_numpad: false,
+            hid_aliases: Vec::new(),
             active_profile: "Default".into(),
             profile_order: vec!["Default".into()],
             buttons: vec![ButtonConfig {
                 id: "side_1".into(),
                 label: Some("Back".into()),
                 trigger: InputTrigger::Mouse(MouseTrigger::XButton1),
-                rect: RectF { x: 0.0, y: 0.0, w: 0.5, h: 0.5 },
+                rect: RectF {
+                    x: 0.0,
+                    y: 0.0,
+                    w: 0.5,
+                    h: 0.5,
+                },
             }],
             profiles: mouse_profiles,
         };
@@ -741,6 +807,7 @@ mod tests {
             settings: AppSettings {
                 tray_notifications: true,
                 emergency_hotkey_vk: VK_F12,
+                check_updates: false,
             },
             devices,
         }
@@ -755,11 +822,22 @@ mod tests {
         assert_eq!(empty, AppConfig::default());
         assert!(!empty.settings.tray_notifications);
         assert_eq!(empty.settings.emergency_hotkey_vk, VK_F12);
+        assert!(empty.settings.check_updates);
 
         let cfg = sample_config();
         save_config_atomic(&path, &cfg).unwrap();
         let loaded = load_config(&path).unwrap();
         assert_eq!(loaded, cfg);
+        assert!(loaded.devices["kb_1"].canonicalize_numpad);
+        assert_eq!(
+            loaded.devices["kb_1"].hid_aliases,
+            vec![HidAlias {
+                mod_mask: 0x08,
+                usage: 0x4F,
+                to_usage: 0x59,
+            }]
+        );
+        assert!(!loaded.settings.check_updates);
 
         let mut updated = loaded.clone();
         updated.settings.tray_notifications = false;
@@ -854,8 +932,14 @@ command = "cmd.exe"
     #[test]
     fn resolve_action_and_swallow_unmapped() {
         let cfg = sample_config();
-        let mapped_kb = InputTrigger::Key(KeyTrigger { scancode: 0x1C, extended: true });
-        let unmapped_kb = InputTrigger::Key(KeyTrigger { scancode: 0x1E, extended: false });
+        let mapped_kb = InputTrigger::Key(KeyTrigger {
+            scancode: 0x1C,
+            extended: true,
+        });
+        let unmapped_kb = InputTrigger::Key(KeyTrigger {
+            scancode: 0x1E,
+            extended: false,
+        });
         let unmapped_mouse = InputTrigger::Mouse(MouseTrigger::Middle);
 
         assert_eq!(
@@ -898,14 +982,18 @@ command = "cmd.exe"
         assert_eq!(
             cfg.switch_profile(
                 "kb_1",
-                &ProfileSwitchMode::DirectProfile { name: "Gaming".into() },
+                &ProfileSwitchMode::DirectProfile {
+                    name: "Gaming".into()
+                },
             ),
             Some("Gaming".into())
         );
         assert_eq!(
             cfg.switch_profile(
                 "kb_1",
-                &ProfileSwitchMode::DirectProfile { name: "Missing".into() },
+                &ProfileSwitchMode::DirectProfile {
+                    name: "Missing".into()
+                },
             ),
             None
         );
@@ -946,7 +1034,11 @@ command = "cmd.exe"
         let fb = resolve_data_dir(Some(&missing), fallback.clone());
         assert!(!fb.is_portable);
         assert_eq!(fb.path, fallback);
-        assert!(fb.fallback_notice.as_deref().unwrap_or("").contains("not writable"));
+        assert!(fb
+            .fallback_notice
+            .as_deref()
+            .unwrap_or("")
+            .contains("not writable"));
 
         let _ = fs::remove_dir_all(&writable);
         let _ = fs::remove_dir_all(&fallback);

@@ -14,10 +14,10 @@ use windows::core::{w, GUID, PCWSTR};
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
     SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiEnumDeviceInterfaces,
     SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceInterfaceDetailW,
-    SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey, DICS_FLAG_GLOBAL,
-    DIGCF_ALLCLASSES, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, DIREG_DEV, HDEVINFO,
-    SETUP_DI_REGISTRY_PROPERTY, SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SPDRP_SERVICE,
-    SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
+    SetupDiGetDeviceRegistryPropertyW, SetupDiOpenDevRegKey, DICS_FLAG_GLOBAL, DIGCF_ALLCLASSES,
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, DIREG_DEV, HDEVINFO, SETUP_DI_REGISTRY_PROPERTY,
+    SPDRP_DEVICEDESC, SPDRP_FRIENDLYNAME, SPDRP_SERVICE, SP_DEVICE_INTERFACE_DATA,
+    SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA,
 };
 use windows::Win32::Devices::Usb::{
     UsbdPipeTypeInterrupt, WinUsb_ControlTransfer, WinUsb_Free, WinUsb_Initialize,
@@ -58,8 +58,13 @@ impl WinUsbDeviceInfo {
     }
 
     pub fn matches_vid_pid(&self, vid: &str, pid: &str) -> bool {
-        self.vid.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(vid))
-            && self.pid.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(pid))
+        self.vid
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case(vid))
+            && self
+                .pid
+                .as_deref()
+                .is_some_and(|p| p.eq_ignore_ascii_case(pid))
     }
 }
 
@@ -157,7 +162,12 @@ fn parse_guid(s: &str) -> Option<GUID> {
     for i in 0..6 {
         data4[2 + i] = u8::from_str_radix(&parts[4][i * 2..i * 2 + 2], 16).ok()?;
     }
-    Some(GUID { data1, data2, data3, data4 })
+    Some(GUID {
+        data1,
+        data2,
+        data3,
+        data4,
+    })
 }
 
 unsafe fn get_registry_property_string(
@@ -316,8 +326,7 @@ pub fn enumerate_winusb_devices() -> Vec<WinUsbDeviceInfo> {
     let mut results = Vec::new();
     let mut seen = HashSet::new();
     unsafe {
-        let Ok(dev_info) =
-            SetupDiGetClassDevsW(None, None, None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
+        let Ok(dev_info) = SetupDiGetClassDevsW(None, None, None, DIGCF_PRESENT | DIGCF_ALLCLASSES)
         else {
             return results;
         };
@@ -342,11 +351,10 @@ pub fn enumerate_winusb_devices() -> Vec<WinUsbDeviceInfo> {
             let Some(instance_id) = get_device_instance_id(dev_info, &dev_data) else {
                 continue;
             };
-            let description =
-                get_registry_property_string(dev_info, &dev_data, SPDRP_FRIENDLYNAME)
-                    .filter(|s| !s.is_empty())
-                    .or_else(|| get_registry_property_string(dev_info, &dev_data, SPDRP_DEVICEDESC))
-                    .unwrap_or_else(|| "WinUSB Device".to_string());
+            let description = get_registry_property_string(dev_info, &dev_data, SPDRP_FRIENDLYNAME)
+                .filter(|s| !s.is_empty())
+                .or_else(|| get_registry_property_string(dev_info, &dev_data, SPDRP_DEVICEDESC))
+                .unwrap_or_else(|| "WinUSB Device".to_string());
 
             let Ok(hkey) = SetupDiOpenDevRegKey(
                 dev_info,
@@ -366,7 +374,10 @@ pub fn enumerate_winusb_devices() -> Vec<WinUsbDeviceInfo> {
 
             let mut found_path = None;
             for guid in &guids {
-                if let Some(path) = resolve_interface_paths(guid, &instance_id).into_iter().next() {
+                if let Some(path) = resolve_interface_paths(guid, &instance_id)
+                    .into_iter()
+                    .next()
+                {
                     found_path = Some(path);
                     break;
                 }
@@ -409,7 +420,11 @@ fn release_passthrough(
     emit: &(dyn Fn(Option<&str>, &[Output]) + Send + Sync),
 ) {
     if !held_passthrough.is_empty() {
-        let outs: Vec<Output> = held_passthrough.drain(..).rev().map(Output::KeyUp).collect();
+        let outs: Vec<Output> = held_passthrough
+            .drain(..)
+            .rev()
+            .map(Output::KeyUp)
+            .collect();
         emit(device_id, &outs);
     }
 }
@@ -481,7 +496,8 @@ pub fn spawn_winusb_reader(
         }
 
         let mut iface_desc = USB_INTERFACE_DESCRIPTOR::default();
-        if let Err(e) = unsafe { WinUsb_QueryInterfaceSettings(winusb_handle, 0, &mut iface_desc) } {
+        if let Err(e) = unsafe { WinUsb_QueryInterfaceSettings(winusb_handle, 0, &mut iface_desc) }
+        {
             let _ = log_tx.send(format!("[winusb] query interface failed VID:PID={vp}: {e}"));
             unsafe {
                 let _ = WinUsb_Free(winusb_handle);
@@ -540,7 +556,9 @@ pub fn spawn_winusb_reader(
                 &timeout as *const u32 as *const c_void,
             )
         } {
-            let _ = log_tx.send(format!("[winusb] set pipe timeout failed VID:PID={vp}: {e}"));
+            let _ = log_tx.send(format!(
+                "[winusb] set pipe timeout failed VID:PID={vp}: {e}"
+            ));
             unsafe {
                 let _ = WinUsb_Free(winusb_handle);
                 let _ = CloseHandle(handle);
@@ -571,15 +589,20 @@ pub fn spawn_winusb_reader(
         let mut was_paused = false;
         let mut current_dev_id: Option<String> = None;
         let mut last_gen = match &mode {
-            WinUsbMode::LiveConfig { profile_generation, .. } => {
-                profile_generation.load(Ordering::SeqCst)
-            }
+            WinUsbMode::LiveConfig {
+                profile_generation, ..
+            } => profile_generation.load(Ordering::SeqCst),
             _ => 0,
         };
         let remap_enabled = matches!(mode, WinUsbMode::TestRemap | WinUsbMode::LiveConfig { .. });
 
         let resolve_live_id = |mode: &WinUsbMode| -> Option<String> {
-            let WinUsbMode::LiveConfig { config, config_saver, .. } = mode else {
+            let WinUsbMode::LiveConfig {
+                config,
+                config_saver,
+                ..
+            } = mode
+            else {
                 return None;
             };
             let found = config.read().ok().and_then(|cfg| {
@@ -616,7 +639,10 @@ pub fn spawn_winusb_reader(
                     break;
                 }
             }
-            if let WinUsbMode::LiveConfig { profile_generation, .. } = &mode {
+            if let WinUsbMode::LiveConfig {
+                profile_generation, ..
+            } = &mode
+            {
                 let gen = profile_generation.load(Ordering::SeqCst);
                 if gen != last_gen {
                     last_gen = gen;
@@ -692,13 +718,27 @@ pub fn spawn_winusb_reader(
                     format_hex(report)
                 ));
             }
-            let events = diff.diff(report);
+            let (canon_numpad, aliases) = if let WinUsbMode::LiveConfig { config, .. } = &mode {
+                current_dev_id = resolve_live_id(&mode);
+                if let Some(id) = &current_dev_id {
+                    config
+                        .read()
+                        .ok()
+                        .and_then(|cfg| {
+                            cfg.devices
+                                .get(id)
+                                .map(|d| (d.canonicalize_numpad, d.hid_aliases.clone()))
+                        })
+                        .unwrap_or((false, Vec::new()))
+                } else {
+                    (false, Vec::new())
+                }
+            } else {
+                (false, Vec::new())
+            };
+            let events = diff.update_with_normalization(report, canon_numpad, &aliases);
             if events.is_empty() {
                 continue;
-            }
-
-            if matches!(mode, WinUsbMode::LiveConfig { .. }) {
-                current_dev_id = resolve_live_id(&mode);
             }
 
             for (usage, is_down) in events {
@@ -762,7 +802,8 @@ pub fn spawn_winusb_reader(
                             if usage == HID_USAGE_NUMLOCK && !is_paused {
                                 swallowed = true;
                             } else {
-                                let trigger = hid_usage_to_key_trigger(usage).map(InputTrigger::Key);
+                                let trigger =
+                                    hid_usage_to_key_trigger(usage).map(InputTrigger::Key);
                                 let action = if is_paused {
                                     None
                                 } else {
@@ -786,28 +827,28 @@ pub fn spawn_winusb_reader(
                         }
                         WinUsbMode::LiveConfig { config, .. } => {
                             let trigger = hid_usage_to_key_trigger(usage).map(InputTrigger::Key);
-                            let resolved = if let (Some(id), Some(trig)) = (&current_dev_id, trigger)
-                            {
-                                let raw_resolved = config
-                                    .read()
-                                    .map(|cfg| cfg.resolve_action(id, trig))
-                                    .unwrap_or(ResolvedAction::PassThrough);
-                                if is_paused {
-                                    match raw_resolved {
-                                        ResolvedAction::Action(
-                                            act @ Action::ProfileSwitch {
-                                                mode: ProfileSwitchMode::TogglePause,
-                                                ..
-                                            },
-                                        ) => ResolvedAction::Action(act),
-                                        _ => ResolvedAction::PassThrough,
+                            let resolved =
+                                if let (Some(id), Some(trig)) = (&current_dev_id, trigger) {
+                                    let raw_resolved = config
+                                        .read()
+                                        .map(|cfg| cfg.resolve_action(id, trig))
+                                        .unwrap_or(ResolvedAction::PassThrough);
+                                    if is_paused {
+                                        match raw_resolved {
+                                            ResolvedAction::Action(
+                                                act @ Action::ProfileSwitch {
+                                                    mode: ProfileSwitchMode::TogglePause,
+                                                    ..
+                                                },
+                                            ) => ResolvedAction::Action(act),
+                                            _ => ResolvedAction::PassThrough,
+                                        }
+                                    } else {
+                                        raw_resolved
                                     }
                                 } else {
-                                    raw_resolved
-                                }
-                            } else {
-                                ResolvedAction::PassThrough
-                            };
+                                    ResolvedAction::PassThrough
+                                };
                             let dev_id_ref = current_dev_id.as_deref();
                             match resolved {
                                 ResolvedAction::Action(Action::NoChange) => {

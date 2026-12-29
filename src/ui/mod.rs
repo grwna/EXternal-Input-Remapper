@@ -56,8 +56,9 @@ mod app {
         register_dialog_class, set_font, settings_dialog, wide, DetectInputSignal, DetectSlot,
     };
     use crate::ui::image::{copy_image_to_assets, load_image_wic};
+    use crate::updater::{spawn_relaunch, InstallOutcome, ReleaseInfo};
     use std::cell::{Cell, RefCell};
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, VecDeque};
     use std::mem::size_of;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
@@ -65,7 +66,9 @@ mod app {
     use std::sync::{mpsc, Arc, Mutex, RwLock};
     use std::thread;
     use windows::core::{w, PCWSTR, PWSTR};
-    use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
     use windows::Win32::Graphics::Gdi::{
         CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, PtInRect,
         ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE,
@@ -76,14 +79,14 @@ mod app {
         CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows::Win32::UI::Controls::{
-        InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
-    };
     use windows::Win32::UI::Controls::Dialogs::{
         GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST,
         OPENFILENAMEW,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_ESCAPE};
+    use windows::Win32::UI::Controls::{
+        InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
+    };
+    use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, VK_ESCAPE};
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsDialogMessageW, IsWindow,
@@ -95,13 +98,11 @@ mod app {
         GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES, LBN_SELCHANGE,
         LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL, LB_RESETCONTENT,
         LB_SETCURSEL, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
-        MINMAXINFO, MSG,
-        SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
+        MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
         WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY,
-        WM_SIZE,
-        WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW,
-        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+        WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "InputRemapperMain";
@@ -122,6 +123,7 @@ mod app {
     const ID_BTN_ZOOM_OUT: u16 = 107;
     const ID_BTN_ZOOM_FIT: u16 = 108;
     const ID_BTN_ZOOM_IN: u16 = 109;
+    const ID_CHK_CANON_NUMPAD: u16 = 110;
 
     const ID_PROF_LIST: u16 = 201;
     const ID_BTN_PROF_ADD: u16 = 202;
@@ -169,6 +171,20 @@ mod app {
             is_down: bool,
         },
         Refresh,
+        UpdateAvailable {
+            info: ReleaseInfo,
+            manual: bool,
+        },
+        UpdateUpToDate {
+            current: String,
+        },
+        UpdateCheckError {
+            error: String,
+        },
+        UpdateInstallFinished {
+            version: String,
+            outcome: Result<InstallOutcome, String>,
+        },
     }
 
     pub struct UiBridge {
@@ -178,10 +194,15 @@ mod app {
         pub paused: Arc<AtomicBool>,
         pub ui_bypass_lr_mouse: Arc<AtomicBool>,
         pub ui_capture_events: Arc<AtomicBool>,
+        pub ui_visible: Arc<AtomicBool>,
         pub learn_target: Arc<RwLock<Option<LearnTarget>>>,
         pub on_config_applied: Arc<dyn Fn() + Send + Sync>,
         pub on_config_cleared: Arc<dyn Fn() + Send + Sync>,
         pub on_detect_changed: Arc<dyn Fn(bool) + Send + Sync>,
+        pub on_check_updates: Arc<dyn Fn() + Send + Sync>,
+        pub on_start_update_install: Arc<dyn Fn(ReleaseInfo) + Send + Sync>,
+        pub on_update_prompt_done: Arc<dyn Fn() + Send + Sync>,
+        pub on_request_exit: Arc<dyn Fn() + Send + Sync>,
     }
 
     pub struct UiHandle {
@@ -230,7 +251,7 @@ mod app {
             }
         }
 
-        pub fn push_event(&self, ev: UiEvent) {
+        pub fn push_event(&self, ev: UiEvent) -> bool {
             if self.event_tx.send(ev).is_ok() {
                 let h = self.hwnd.load(Ordering::SeqCst);
                 if h != 0 {
@@ -243,7 +264,9 @@ mod app {
                         );
                     }
                 }
+                return true;
             }
+            false
         }
 
         pub fn shutdown(mut self) {
@@ -310,7 +333,9 @@ mod app {
                 v.push((vk, vk_name(vk)));
             }
         }
-        for vk in [0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE] {
+        for vk in [
+            0xBA, 0xBB, 0xBC, 0xBD, 0xBE, 0xBF, 0xC0, 0xDB, 0xDC, 0xDD, 0xDE,
+        ] {
             v.push((vk, vk_name(vk)));
         }
         v
@@ -326,6 +351,7 @@ mod app {
         btn_zoom_in: HWND,
         chk_edit_layout: HWND,
         chk_swallow: HWND,
+        chk_canon_numpad: HWND,
 
         lbl_profiles: HWND,
         prof_list: HWND,
@@ -426,7 +452,8 @@ mod app {
         visible: bool,
         active: bool,
         minimized: bool,
-        dialog_open: bool,
+        dialog_depth: u32,
+        pending_update_events: VecDeque<UiEvent>,
         edit_layout: bool,
         learn_active: bool,
         record_active: bool,
@@ -435,19 +462,22 @@ mod app {
 
     impl MainState {
         fn sync_bypass_flags(&self) {
+            let dialog_open = self.dialog_depth > 0;
             let bypass = (!self.minimized && self.active)
-                || self.dialog_open
+                || dialog_open
                 || (!self.minimized && self.edit_layout)
                 || self.learn_active
                 || self.record_active;
             self.bridge
                 .ui_bypass_lr_mouse
                 .store(bypass, Ordering::SeqCst);
-            let capture =
-                (self.visible && !self.minimized) || self.learn_active || self.dialog_open;
+            let capture = (self.visible && !self.minimized) || self.learn_active || dialog_open;
             self.bridge
                 .ui_capture_events
                 .store(capture, Ordering::SeqCst);
+            self.bridge
+                .ui_visible
+                .store(self.visible && !self.minimized, Ordering::SeqCst);
         }
 
         fn reset_edit_layout(&mut self) {
@@ -549,7 +579,11 @@ mod app {
             let sel_idx = prev_dev
                 .as_deref()
                 .and_then(|id| self.device_ids.iter().position(|d| d == id))
-                .or(if self.device_ids.is_empty() { None } else { Some(0) });
+                .or(if self.device_ids.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                });
             self.selected_device = sel_idx.map(|i| self.device_ids[i].clone());
             if let Some(i) = sel_idx {
                 unsafe {
@@ -567,33 +601,52 @@ mod app {
 
         fn refresh_device_view(&mut self) {
             let _pop = PopulatingGuard::enter(&self.populating);
-            let (swallow, profiles, active_prof, img_rel, buttons, actions) =
-                if let Some(dev_id) = &self.selected_device {
-                    self.bridge
-                        .config
-                        .read()
-                        .ok()
-                        .and_then(|cfg| {
-                            cfg.devices.get(dev_id).map(|d| {
-                                let acts = d
-                                    .profiles
-                                    .get(&d.active_profile)
-                                    .cloned()
-                                    .unwrap_or_default();
-                                (
-                                    d.swallow_unmapped,
-                                    d.ordered_profiles(),
-                                    d.active_profile.clone(),
-                                    d.image_path.clone(),
-                                    d.buttons.clone(),
-                                    acts,
-                                )
-                            })
+            let (
+                swallow,
+                canon_numpad,
+                is_winusb,
+                profiles,
+                active_prof,
+                img_rel,
+                buttons,
+                actions,
+            ) = if let Some(dev_id) = &self.selected_device {
+                self.bridge
+                    .config
+                    .read()
+                    .ok()
+                    .and_then(|cfg| {
+                        cfg.devices.get(dev_id).map(|d| {
+                            let acts = d
+                                .profiles
+                                .get(&d.active_profile)
+                                .cloned()
+                                .unwrap_or_default();
+                            (
+                                d.swallow_unmapped,
+                                d.canonicalize_numpad,
+                                d.kind == ConfigDeviceKind::WinusbKeyboard,
+                                d.ordered_profiles(),
+                                d.active_profile.clone(),
+                                d.image_path.clone(),
+                                d.buttons.clone(),
+                                acts,
+                            )
                         })
-                        .unwrap_or_default()
-                } else {
-                    (false, Vec::new(), String::new(), None, Vec::new(), BTreeMap::new())
-                };
+                    })
+                    .unwrap_or_default()
+            } else {
+                (
+                    false,
+                    false,
+                    false,
+                    Vec::new(),
+                    String::new(),
+                    None,
+                    Vec::new(),
+                    BTreeMap::new(),
+                )
+            };
 
             unsafe {
                 let sw_state = if swallow { BST_CHECKED } else { BST_UNCHECKED };
@@ -603,6 +656,18 @@ mod app {
                     Some(WPARAM(sw_state)),
                     Some(LPARAM(0)),
                 );
+                let canon_state = if is_winusb && canon_numpad {
+                    BST_CHECKED
+                } else {
+                    BST_UNCHECKED
+                };
+                let _ = SendMessageW(
+                    self.ctrls.chk_canon_numpad,
+                    BM_SETCHECK,
+                    Some(WPARAM(canon_state)),
+                    Some(LPARAM(0)),
+                );
+                let _ = EnableWindow(self.ctrls.chk_canon_numpad, is_winusb);
                 let _ = SendMessageW(
                     self.ctrls.prof_list,
                     LB_RESETCONTENT,
@@ -765,14 +830,39 @@ mod app {
                 if let Some((btn, action)) = entry {
                     let tw = wide(&format_trigger_short(&btn.trigger));
                     let _ = SetWindowTextW(self.ctrls.edit_trigger, PCWSTR(tw.as_ptr()));
-                    let _ = SendMessageW(self.ctrls.chk_ctrl, BM_SETCHECK, Some(WPARAM(BST_UNCHECKED)), Some(LPARAM(0)));
-                    let _ = SendMessageW(self.ctrls.chk_shift, BM_SETCHECK, Some(WPARAM(BST_UNCHECKED)), Some(LPARAM(0)));
-                    let _ = SendMessageW(self.ctrls.chk_alt, BM_SETCHECK, Some(WPARAM(BST_UNCHECKED)), Some(LPARAM(0)));
-                    let _ = SendMessageW(self.ctrls.chk_win, BM_SETCHECK, Some(WPARAM(BST_UNCHECKED)), Some(LPARAM(0)));
+                    let _ = SendMessageW(
+                        self.ctrls.chk_ctrl,
+                        BM_SETCHECK,
+                        Some(WPARAM(BST_UNCHECKED)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.chk_shift,
+                        BM_SETCHECK,
+                        Some(WPARAM(BST_UNCHECKED)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.chk_alt,
+                        BM_SETCHECK,
+                        Some(WPARAM(BST_UNCHECKED)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.chk_win,
+                        BM_SETCHECK,
+                        Some(WPARAM(BST_UNCHECKED)),
+                        Some(LPARAM(0)),
+                    );
                     let _ = SetWindowTextW(self.ctrls.edit_shell_cmd, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_args, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_dir, w!(""));
-                    let _ = SendMessageW(self.ctrls.chk_shell_hide, BM_SETCHECK, Some(WPARAM(BST_CHECKED)), Some(LPARAM(0)));
+                    let _ = SendMessageW(
+                        self.ctrls.chk_shell_hide,
+                        BM_SETCHECK,
+                        Some(WPARAM(BST_CHECKED)),
+                        Some(LPARAM(0)),
+                    );
 
                     let type_idx = match &action {
                         Action::NoChange => 0usize,
@@ -791,12 +881,20 @@ mod app {
                                     _ => None,
                                 };
                                 if let Some(chk) = target {
-                                    let _ = SendMessageW(chk, BM_SETCHECK, Some(WPARAM(BST_CHECKED)), Some(LPARAM(0)));
+                                    let _ = SendMessageW(
+                                        chk,
+                                        BM_SETCHECK,
+                                        Some(WPARAM(BST_CHECKED)),
+                                        Some(LPARAM(0)),
+                                    );
                                 }
                             }
                             1
                         }
-                        Action::ProfileSwitch { mode, target_device } => {
+                        Action::ProfileSwitch {
+                            mode,
+                            target_device,
+                        } => {
                             let dev_idx = target_device
                                 .as_deref()
                                 .and_then(|td| {
@@ -850,7 +948,11 @@ mod app {
                             let _ = SetWindowTextW(self.ctrls.edit_shell_cmd, PCWSTR(cw.as_ptr()));
                             let _ = SetWindowTextW(self.ctrls.edit_shell_args, PCWSTR(aw.as_ptr()));
                             let _ = SetWindowTextW(self.ctrls.edit_shell_dir, PCWSTR(dw.as_ptr()));
-                            let hs = if *hide_window { BST_CHECKED } else { BST_UNCHECKED };
+                            let hs = if *hide_window {
+                                BST_CHECKED
+                            } else {
+                                BST_UNCHECKED
+                            };
                             let _ = SendMessageW(
                                 self.ctrls.chk_shell_hide,
                                 BM_SETCHECK,
@@ -980,7 +1082,7 @@ mod app {
             };
 
             // Top bar
-            let dev_w = (cw - 620).clamp(160, 320);
+            let dev_w = (cw - 780).clamp(140, 320);
             let mut tx = pad;
             mv(self.ctrls.dev_combo, tx, 8, dev_w, 220);
             tx += dev_w + 6;
@@ -999,6 +1101,8 @@ mod app {
             mv(self.ctrls.chk_edit_layout, tx, 7, 96, 26);
             tx += 102;
             mv(self.ctrls.chk_swallow, tx, 9, 128, 22);
+            tx += 134;
+            mv(self.ctrls.chk_canon_numpad, tx, 9, 160, 22);
 
             let body_y = top_h + 4;
             let body_h = (ch - top_h - bot_h - 12).max(160);
@@ -1051,13 +1155,31 @@ mod app {
             mv(self.ctrls.lbl_ps_mode, rx, dy + 3, 76, 20);
             mv(self.ctrls.combo_ps_mode, rx + 80, dy, right_w - 80, 180);
             mv(self.ctrls.lbl_ps_profile, rx, dy + 37, 76, 20);
-            mv(self.ctrls.combo_ps_profile, rx + 80, dy + 34, right_w - 80, 220);
+            mv(
+                self.ctrls.combo_ps_profile,
+                rx + 80,
+                dy + 34,
+                right_w - 80,
+                220,
+            );
             mv(self.ctrls.lbl_ps_device, rx, dy + 71, 76, 20);
-            mv(self.ctrls.combo_ps_device, rx + 80, dy + 68, right_w - 80, 220);
+            mv(
+                self.ctrls.combo_ps_device,
+                rx + 80,
+                dy + 68,
+                right_w - 80,
+                220,
+            );
 
             mv(self.ctrls.lbl_shell_cmd, rx, dy, right_w, 18);
             mv(self.ctrls.edit_shell_cmd, rx, dy + 20, right_w - 76, 24);
-            mv(self.ctrls.btn_shell_browse, rx + right_w - 70, dy + 19, 70, 26);
+            mv(
+                self.ctrls.btn_shell_browse,
+                rx + right_w - 70,
+                dy + 19,
+                70,
+                26,
+            );
             mv(self.ctrls.lbl_shell_args, rx, dy + 50, right_w, 18);
             mv(self.ctrls.edit_shell_args, rx, dy + 70, right_w, 24);
             mv(self.ctrls.lbl_shell_dir, rx, dy + 100, right_w, 18);
@@ -1070,7 +1192,13 @@ mod app {
 
             // Bottom bar
             let by_bar = ch - bot_h + 4;
-            mv(self.ctrls.lbl_status, pad, by_bar + 5, (cw - 300).max(120), 22);
+            mv(
+                self.ctrls.lbl_status,
+                pad,
+                by_bar + 5,
+                (cw - 300).max(120),
+                22,
+            );
             mv(self.ctrls.btn_settings, cw - 266, by_bar, 82, 28);
             mv(self.ctrls.btn_apply, cw - 178, by_bar, 82, 28);
             mv(self.ctrls.btn_close, cw - 90, by_bar, 82, 28);
@@ -1161,7 +1289,10 @@ mod app {
                         }
                         _ => ProfileSwitchMode::TogglePause,
                     };
-                    Action::ProfileSwitch { mode, target_device }
+                    Action::ProfileSwitch {
+                        mode,
+                        target_device,
+                    }
                 }
                 3 => {
                     let cmd = get_window_text(self.ctrls.edit_shell_cmd)
@@ -1171,8 +1302,16 @@ mod app {
                     let dir = get_window_text(self.ctrls.edit_shell_dir);
                     Action::ShellCommand {
                         command: cmd,
-                        args: if args.trim().is_empty() { None } else { Some(args) },
-                        working_dir: if dir.trim().is_empty() { None } else { Some(dir) },
+                        args: if args.trim().is_empty() {
+                            None
+                        } else {
+                            Some(args)
+                        },
+                        working_dir: if dir.trim().is_empty() {
+                            None
+                        } else {
+                            Some(dir)
+                        },
                         hide_window: checked(self.ctrls.chk_shell_hide),
                     }
                 }
@@ -1182,10 +1321,7 @@ mod app {
             if let Ok(mut cfg) = self.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                     let prof = dev.active_profile.clone();
-                    dev.profiles
-                        .entry(prof)
-                        .or_default()
-                        .insert(btn_id, action);
+                    dev.profiles.entry(prof).or_default().insert(btn_id, action);
                 }
             }
             self.bridge.config_saver.request_save();
@@ -1324,7 +1460,10 @@ mod app {
             }
             self.stop_modes();
             self.update_editor_visibility();
-            self.set_hint(&format!("Recorded {}. Click Save Button to keep.", vk_name(vk)));
+            self.set_hint(&format!(
+                "Recorded {}. Click Save Button to keep.",
+                vk_name(vk)
+            ));
             true
         }
 
@@ -1354,13 +1493,24 @@ mod app {
         }
 
         fn set_dialog_open(&mut self, open: bool) {
-            self.dialog_open = open;
-            self.sync_bypass_flags();
+            if open {
+                self.dialog_depth = self.dialog_depth.saturating_add(1);
+                self.sync_bypass_flags();
+            } else {
+                self.dialog_depth = self.dialog_depth.saturating_sub(1);
+                self.sync_bypass_flags();
+                if self.dialog_depth == 0 && !self.pending_update_events.is_empty() {
+                    let hwnd = self.hwnd;
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_APP_UI_EVENT, WPARAM(0), LPARAM(0));
+                    }
+                }
+            }
         }
     }
 
     fn process_ui_events_dispatch(state: &Rc<RefCell<MainState>>) {
-        let pending_learn: Option<(HWND, String, String, InputTrigger)> = {
+        let (pending_learn, pending_updates) = {
             let mut st = state.borrow_mut();
             let mut events = Vec::new();
             while let Ok(ev) = st.event_rx.try_recv() {
@@ -1372,6 +1522,12 @@ mod app {
                     UiEvent::Refresh => {
                         st.update_status();
                         st.refresh_all();
+                    }
+                    u @ (UiEvent::UpdateAvailable { .. }
+                    | UiEvent::UpdateUpToDate { .. }
+                    | UiEvent::UpdateCheckError { .. }
+                    | UiEvent::UpdateInstallFinished { .. }) => {
+                        st.pending_update_events.push_back(u);
                     }
                     UiEvent::Input {
                         kind,
@@ -1442,8 +1598,17 @@ mod app {
                     }
                 }
             }
-            captured
+            let updates = if st.dialog_depth == 0 {
+                st.pending_update_events.drain(..).collect()
+            } else {
+                Vec::new()
+            };
+            (captured, updates)
         };
+
+        if !pending_updates.is_empty() {
+            handle_update_events_dispatch(state, pending_updates);
+        }
 
         let Some((hwnd, dev_id, btn_id, trigger)) = pending_learn else {
             return;
@@ -1506,15 +1671,214 @@ mod app {
         }
         state.borrow_mut().set_dialog_open(false);
         if ok {
-            let end = file_buf.iter().position(|&c| c == 0).unwrap_or(file_buf.len());
+            let end = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
             Some(PathBuf::from(String::from_utf16_lossy(&file_buf[..end])))
         } else {
             None
         }
     }
 
+    fn handle_update_events_dispatch(state: &Rc<RefCell<MainState>>, events: Vec<UiEvent>) {
+        let (hwnd, start_install, on_prompt_done, request_exit) = {
+            let st = state.borrow();
+            (
+                st.hwnd,
+                Arc::clone(&st.bridge.on_start_update_install),
+                Arc::clone(&st.bridge.on_update_prompt_done),
+                Arc::clone(&st.bridge.on_request_exit),
+            )
+        };
+        for ev in events {
+            if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                (on_prompt_done)();
+                return;
+            }
+            match ev {
+                UiEvent::UpdateAvailable { info, manual: _ } => {
+                    let msg = format!(
+                        "Update available: {} (current: v{}).\n\nDownload, verify SHA-256 checksum, and install now?",
+                        info.tag_name,
+                        crate::constants::APP_VERSION
+                    );
+                    let msg_w = wide(&msg);
+                    state.borrow_mut().set_dialog_open(true);
+                    let ans = unsafe {
+                        MessageBoxW(
+                            Some(hwnd),
+                            PCWSTR(msg_w.as_ptr()),
+                            w!("Update Available"),
+                            MB_YESNO | MB_ICONINFORMATION,
+                        )
+                    };
+                    if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                        (on_prompt_done)();
+                        return;
+                    }
+                    {
+                        let mut st = state.borrow_mut();
+                        st.set_dialog_open(false);
+                        if ans == IDYES {
+                            st.set_hint(&format!("Downloading and verifying {}...", info.tag_name));
+                        }
+                    }
+                    if ans == IDYES {
+                        (start_install)(info);
+                    } else {
+                        (on_prompt_done)();
+                    }
+                }
+                UiEvent::UpdateUpToDate { current } => {
+                    let msg_w = wide(&format!("You are up to date (v{current})."));
+                    state.borrow_mut().set_dialog_open(true);
+                    unsafe {
+                        let _ = MessageBoxW(
+                            Some(hwnd),
+                            PCWSTR(msg_w.as_ptr()),
+                            w!("Check for Updates"),
+                            MB_OK | MB_ICONINFORMATION,
+                        );
+                    }
+                    if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                        state.borrow_mut().set_dialog_open(false);
+                    }
+                }
+                UiEvent::UpdateCheckError { error } => {
+                    let msg_w = wide(&format!("Update check failed: {error}"));
+                    state.borrow_mut().set_dialog_open(true);
+                    unsafe {
+                        let _ = MessageBoxW(
+                            Some(hwnd),
+                            PCWSTR(msg_w.as_ptr()),
+                            w!("Check for Updates"),
+                            MB_OK | MB_ICONWARNING,
+                        );
+                    }
+                    if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                        state.borrow_mut().set_dialog_open(false);
+                    }
+                }
+                UiEvent::UpdateInstallFinished { version, outcome } => match outcome {
+                    Ok(InstallOutcome::ReplacedNeedsRestart {
+                        new_exe_path,
+                        version,
+                    }) => {
+                        let msg_w = wide(&format!(
+                            "Update {version} verified (SHA-256 OK) and installed. Restart now?"
+                        ));
+                        state.borrow_mut().set_dialog_open(true);
+                        let ans = unsafe {
+                            MessageBoxW(
+                                Some(hwnd),
+                                PCWSTR(msg_w.as_ptr()),
+                                w!("Update Installed"),
+                                MB_YESNO | MB_ICONINFORMATION,
+                            )
+                        };
+                        if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                            return;
+                        }
+                        state.borrow_mut().set_dialog_open(false);
+                        if ans == IDYES {
+                            match spawn_relaunch(&new_exe_path) {
+                                Ok(()) => {
+                                    (request_exit)();
+                                    return;
+                                }
+                                Err(e) => {
+                                    let err_w = wide(&format!(
+                                        "Update installed, but failed to relaunch: {e}"
+                                    ));
+                                    state.borrow_mut().set_dialog_open(true);
+                                    unsafe {
+                                        let _ = MessageBoxW(
+                                            Some(hwnd),
+                                            PCWSTR(err_w.as_ptr()),
+                                            w!("Relaunch Failed"),
+                                            MB_OK | MB_ICONWARNING,
+                                        );
+                                    }
+                                    if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                                        state.borrow_mut().set_dialog_open(false);
+                                    }
+                                }
+                            }
+                        } else {
+                            state.borrow().set_hint(&format!(
+                                "Update {version} installed. Restart to finish."
+                            ));
+                        }
+                    }
+                    Ok(InstallOutcome::SavedToDataDir {
+                        saved_path,
+                        version,
+                    }) => {
+                        let msg_w = wide(&format!(
+                            "Update {version} verified (SHA-256 OK) and saved to:\n{}\n(current folder is read-only).",
+                            saved_path.display()
+                        ));
+                        state.borrow_mut().set_dialog_open(true);
+                        unsafe {
+                            let _ = MessageBoxW(
+                                Some(hwnd),
+                                PCWSTR(msg_w.as_ptr()),
+                                w!("Update Downloaded"),
+                                MB_OK | MB_ICONINFORMATION,
+                            );
+                        }
+                        if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                            let mut st = state.borrow_mut();
+                            st.set_dialog_open(false);
+                            st.set_hint(&format!("Saved {version} to data folder."));
+                        }
+                    }
+                    Err(err) => {
+                        let msg_w = wide(&format!("Update {version} failed: {err}"));
+                        state.borrow_mut().set_dialog_open(true);
+                        unsafe {
+                            let _ = MessageBoxW(
+                                Some(hwnd),
+                                PCWSTR(msg_w.as_ptr()),
+                                w!("Update Error"),
+                                MB_OK | MB_ICONWARNING,
+                            );
+                        }
+                        if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                            let mut st = state.borrow_mut();
+                            st.set_dialog_open(false);
+                            st.set_hint("Update failed.");
+                        }
+                    }
+                },
+                _ => {}
+            }
+        }
+    }
+
+    fn clone_bridge(b: &UiBridge) -> UiBridge {
+        UiBridge {
+            config: Arc::clone(&b.config),
+            config_path: b.config_path.clone(),
+            config_saver: b.config_saver.clone(),
+            paused: Arc::clone(&b.paused),
+            ui_bypass_lr_mouse: Arc::clone(&b.ui_bypass_lr_mouse),
+            ui_capture_events: Arc::clone(&b.ui_capture_events),
+            ui_visible: Arc::clone(&b.ui_visible),
+            learn_target: Arc::clone(&b.learn_target),
+            on_config_applied: Arc::clone(&b.on_config_applied),
+            on_config_cleared: Arc::clone(&b.on_config_cleared),
+            on_detect_changed: Arc::clone(&b.on_detect_changed),
+            on_check_updates: Arc::clone(&b.on_check_updates),
+            on_start_update_install: Arc::clone(&b.on_start_update_install),
+            on_update_prompt_done: Arc::clone(&b.on_update_prompt_done),
+            on_request_exit: Arc::clone(&b.on_request_exit),
+        }
+    }
+
     fn on_detect_device_dispatch(state: &Rc<RefCell<MainState>>) {
-        let (hinst, hwnd, font, cfg, path, saver, paused, bypass, capture, learn, applied, cleared, detect_cb, slot) = {
+        let (hinst, hwnd, font, bridge_snap, slot) = {
             let mut st = state.borrow_mut();
             st.stop_modes();
             st.set_dialog_open(true);
@@ -1522,31 +1886,11 @@ mod app {
                 st.hinst,
                 st.hwnd,
                 st.font,
-                Arc::clone(&st.bridge.config),
-                st.bridge.config_path.clone(),
-                st.bridge.config_saver.clone(),
-                Arc::clone(&st.bridge.paused),
-                Arc::clone(&st.bridge.ui_bypass_lr_mouse),
-                Arc::clone(&st.bridge.ui_capture_events),
-                Arc::clone(&st.bridge.learn_target),
-                Arc::clone(&st.bridge.on_config_applied),
-                Arc::clone(&st.bridge.on_config_cleared),
-                Arc::clone(&st.bridge.on_detect_changed),
+                clone_bridge(&st.bridge),
                 Arc::clone(&st.detect_slot),
             )
         };
-        let bridge_snap = UiBridge {
-            config: cfg,
-            config_path: path,
-            config_saver: saver,
-            paused,
-            ui_bypass_lr_mouse: bypass,
-            ui_capture_events: capture,
-            learn_target: learn,
-            on_config_applied: Arc::clone(&applied),
-            on_config_cleared: cleared,
-            on_detect_changed: detect_cb,
-        };
+        let applied = Arc::clone(&bridge_snap.on_config_applied);
         let choice = detect_device_dialog(hinst, hwnd, font, &bridge_snap, slot);
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
@@ -1598,6 +1942,8 @@ mod app {
                             pid: ch.pid,
                             image_path: None,
                             swallow_unmapped: false,
+                            canonicalize_numpad: false,
+                            hid_aliases: Vec::new(),
                             active_profile: "Default".into(),
                             profile_order: vec!["Default".into()],
                             buttons: Vec::new(),
@@ -1758,7 +2104,10 @@ mod app {
                 let d = cfg.devices.get(&dev_id)?;
                 Some((
                     d.active_profile.clone(),
-                    d.profiles.get(&d.active_profile).cloned().unwrap_or_default(),
+                    d.profiles
+                        .get(&d.active_profile)
+                        .cloned()
+                        .unwrap_or_default(),
                 ))
             });
             let Some((cur, map)) = pair else {
@@ -1863,37 +2212,33 @@ mod app {
             let mut st = state.borrow_mut();
             st.stop_modes();
             st.set_dialog_open(true);
-            let snap = UiBridge {
-                config: Arc::clone(&st.bridge.config),
-                config_path: st.bridge.config_path.clone(),
-                config_saver: st.bridge.config_saver.clone(),
-                paused: Arc::clone(&st.bridge.paused),
-                ui_bypass_lr_mouse: Arc::clone(&st.bridge.ui_bypass_lr_mouse),
-                ui_capture_events: Arc::clone(&st.bridge.ui_capture_events),
-                learn_target: Arc::clone(&st.bridge.learn_target),
-                on_config_applied: Arc::clone(&st.bridge.on_config_applied),
-                on_config_cleared: Arc::clone(&st.bridge.on_config_cleared),
-                on_detect_changed: Arc::clone(&st.bridge.on_detect_changed),
-            };
-            (st.hinst, st.hwnd, st.font, snap)
+            (st.hinst, st.hwnd, st.font, clone_bridge(&st.bridge))
         };
+        let check_cb = Arc::clone(&bridge_snap.on_check_updates);
         let out = settings_dialog(hinst, hwnd, font, &bridge_snap);
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
         }
-        let mut st = state.borrow_mut();
-        st.set_dialog_open(false);
-        if out.cleared {
-            st.selected_device = None;
-            st.selected_button = None;
-            st.loaded_image_key = None;
-            st.reset_edit_layout();
-            st.ctrls.canvas.clear_held();
-            st.ctrls.canvas.set_image(None);
-            st.refresh_all();
-            st.set_hint("All data cleared.");
-        } else if out.saved {
-            st.set_hint("Settings saved.");
+        {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(false);
+            if out.cleared {
+                st.selected_device = None;
+                st.selected_button = None;
+                st.loaded_image_key = None;
+                st.reset_edit_layout();
+                st.ctrls.canvas.clear_held();
+                st.ctrls.canvas.set_image(None);
+                st.refresh_all();
+                st.set_hint("All data cleared.");
+            } else if out.saved {
+                st.set_hint("Settings saved.");
+            } else if out.check_updates_requested {
+                st.set_hint("Checking for updates...");
+            }
+        }
+        if out.check_updates_requested {
+            (check_cb)();
         }
     }
 
@@ -1929,12 +2274,17 @@ mod app {
         }
         if unsafe { IsWindow(Some(hwnd)).as_bool() } {
             state.borrow_mut().refresh_all();
-            maybe_show_fallback_notice(hwnd);
+            maybe_show_fallback_notice(state);
         }
     }
 
-    fn maybe_show_fallback_notice(hwnd: HWND) {
+    fn maybe_show_fallback_notice(state: &Rc<RefCell<MainState>>) {
         if let Some(notice) = crate::config::take_fallback_notice() {
+            let hwnd = {
+                let mut st = state.borrow_mut();
+                st.set_dialog_open(true);
+                st.hwnd
+            };
             let text_w = wide(&notice);
             unsafe {
                 let _ = MessageBoxW(
@@ -1943,6 +2293,9 @@ mod app {
                     w!("Storage Location Notice"),
                     MB_OK | MB_ICONINFORMATION,
                 );
+            }
+            if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                state.borrow_mut().set_dialog_open(false);
             }
         }
     }
@@ -2090,7 +2443,11 @@ mod app {
                     let on = !st.edit_layout;
                     st.edit_layout = on;
                     st.ctrls.canvas.set_edit_layout(on);
-                    let label = if on { w!("Done Editing") } else { w!("Edit Layout") };
+                    let label = if on {
+                        w!("Done Editing")
+                    } else {
+                        w!("Edit Layout")
+                    };
                     unsafe {
                         let _ = SetWindowTextW(st.ctrls.chk_edit_layout, label);
                     }
@@ -2111,6 +2468,28 @@ mod app {
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 dev.swallow_unmapped = on;
+                            }
+                        }
+                        st.bridge.config_saver.request_save();
+                    }
+                }
+                (ID_CHK_CANON_NUMPAD, c) if c == BN_CLICKED as u16 => {
+                    if let Some(dev_id) = st.selected_device.clone() {
+                        let on = unsafe {
+                            SendMessageW(
+                                st.ctrls.chk_canon_numpad,
+                                BM_GETCHECK,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            )
+                            .0 as usize
+                                == BST_CHECKED
+                        };
+                        if let Ok(mut cfg) = st.bridge.config.write() {
+                            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                                if dev.kind == ConfigDeviceKind::WinusbKeyboard {
+                                    dev.canonicalize_numpad = on;
+                                }
                             }
                         }
                         st.bridge.config_saver.request_save();
@@ -2311,7 +2690,7 @@ mod app {
                 }
                 WM_GETMINMAXINFO => {
                     let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                    mmi.ptMinTrackSize = POINT { x: 920, y: 560 };
+                    mmi.ptMinTrackSize = POINT { x: 1000, y: 560 };
                     return LRESULT(0);
                 }
                 WM_CTLCOLORSTATIC => {
@@ -2334,7 +2713,8 @@ mod app {
                     let id = (wparam.0 & 0xFFFF) as u16;
                     let code = ((wparam.0 >> 16) & 0xFFFF) as u16;
                     // Ignore synchronous EDIT notifications before borrowing RefCell<MainState>
-                    if code == EN_CHANGE as u16 || code == EN_UPDATE as u16 || data.populating.get() {
+                    if code == EN_CHANGE as u16 || code == EN_UPDATE as u16 || data.populating.get()
+                    {
                         return LRESULT(0);
                     }
                     handle_command_dispatch(&data.state, id, code);
@@ -2373,6 +2753,7 @@ mod app {
                     let st = data.state.borrow();
                     st.bridge.ui_bypass_lr_mouse.store(false, Ordering::SeqCst);
                     st.bridge.ui_capture_events.store(false, Ordering::SeqCst);
+                    st.bridge.ui_visible.store(false, Ordering::SeqCst);
                     if let Ok(mut lt) = st.bridge.learn_target.write() {
                         *lt = None;
                     }
@@ -2474,81 +2855,472 @@ mod app {
             let combo = WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP;
             let edit = WINDOW_STYLE(ES_AUTOHSCROLL as u32) | WS_TABSTOP;
             let edit_ro = WINDOW_STYLE((ES_AUTOHSCROLL | ES_READONLY) as u32);
-            let lb = WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32)
-                | WS_VSCROLL
-                | WS_TABSTOP;
+            let lb =
+                WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32) | WS_VSCROLL | WS_TABSTOP;
             let brd = WS_EX_CLIENTEDGE;
             let none = WINDOW_EX_STYLE(0);
 
             let ctrls = Controls {
                 dev_combo: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_DEV_COMBO),
-                btn_detect: make_ctrl(hinst, hwnd, font, "BUTTON", "Detect Device", push, none, ID_BTN_DETECT),
-                btn_rename_dev: make_ctrl(hinst, hwnd, font, "BUTTON", "Rename", push, none, ID_BTN_RENAME_DEV),
-                btn_load_img: make_ctrl(hinst, hwnd, font, "BUTTON", "Load Image", push, none, ID_BTN_LOAD_IMG),
-                btn_zoom_out: make_ctrl(hinst, hwnd, font, "BUTTON", "-", push, none, ID_BTN_ZOOM_OUT),
-                btn_zoom_fit: make_ctrl(hinst, hwnd, font, "BUTTON", "Fit", push, none, ID_BTN_ZOOM_FIT),
-                btn_zoom_in: make_ctrl(hinst, hwnd, font, "BUTTON", "+", push, none, ID_BTN_ZOOM_IN),
-                chk_edit_layout: make_ctrl(hinst, hwnd, font, "BUTTON", "Edit Layout", push, none, ID_CHK_EDIT_LAYOUT),
-                chk_swallow: make_ctrl(hinst, hwnd, font, "BUTTON", "Swallow Unmapped", chk, none, ID_CHK_SWALLOW),
+                btn_detect: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Detect Device",
+                    push,
+                    none,
+                    ID_BTN_DETECT,
+                ),
+                btn_rename_dev: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Rename",
+                    push,
+                    none,
+                    ID_BTN_RENAME_DEV,
+                ),
+                btn_load_img: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Load Image",
+                    push,
+                    none,
+                    ID_BTN_LOAD_IMG,
+                ),
+                btn_zoom_out: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "-",
+                    push,
+                    none,
+                    ID_BTN_ZOOM_OUT,
+                ),
+                btn_zoom_fit: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Fit",
+                    push,
+                    none,
+                    ID_BTN_ZOOM_FIT,
+                ),
+                btn_zoom_in: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "+",
+                    push,
+                    none,
+                    ID_BTN_ZOOM_IN,
+                ),
+                chk_edit_layout: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Edit Layout",
+                    push,
+                    none,
+                    ID_CHK_EDIT_LAYOUT,
+                ),
+                chk_swallow: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Swallow Unmapped",
+                    chk,
+                    none,
+                    ID_CHK_SWALLOW,
+                ),
+                chk_canon_numpad: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Ignore NumLock (Numpad)",
+                    chk,
+                    none,
+                    ID_CHK_CANON_NUMPAD,
+                ),
 
-                lbl_profiles: make_ctrl(hinst, hwnd, font, "STATIC", "Profiles", WINDOW_STYLE(0), none, 0),
+                lbl_profiles: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Profiles",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
                 prof_list: make_ctrl(hinst, hwnd, font, "LISTBOX", "", lb, brd, ID_PROF_LIST),
-                btn_prof_add: make_ctrl(hinst, hwnd, font, "BUTTON", "Add", push, none, ID_BTN_PROF_ADD),
-                btn_prof_copy: make_ctrl(hinst, hwnd, font, "BUTTON", "Copy", push, none, ID_BTN_PROF_COPY),
-                btn_prof_rename: make_ctrl(hinst, hwnd, font, "BUTTON", "Rename", push, none, ID_BTN_PROF_RENAME),
-                btn_prof_remove: make_ctrl(hinst, hwnd, font, "BUTTON", "Remove", push, none, ID_BTN_PROF_REMOVE),
-                btn_prof_up: make_ctrl(hinst, hwnd, font, "BUTTON", "Up", push, none, ID_BTN_PROF_UP),
-                btn_prof_down: make_ctrl(hinst, hwnd, font, "BUTTON", "Down", push, none, ID_BTN_PROF_DOWN),
+                btn_prof_add: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Add",
+                    push,
+                    none,
+                    ID_BTN_PROF_ADD,
+                ),
+                btn_prof_copy: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Copy",
+                    push,
+                    none,
+                    ID_BTN_PROF_COPY,
+                ),
+                btn_prof_rename: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Rename",
+                    push,
+                    none,
+                    ID_BTN_PROF_RENAME,
+                ),
+                btn_prof_remove: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Remove",
+                    push,
+                    none,
+                    ID_BTN_PROF_REMOVE,
+                ),
+                btn_prof_up: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Up",
+                    push,
+                    none,
+                    ID_BTN_PROF_UP,
+                ),
+                btn_prof_down: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Down",
+                    push,
+                    none,
+                    ID_BTN_PROF_DOWN,
+                ),
 
                 canvas,
 
-                lbl_action_hdr: make_ctrl(hinst, hwnd, font, "STATIC", "Button Action", WINDOW_STYLE(0), none, 0),
-                lbl_trigger: make_ctrl(hinst, hwnd, font, "STATIC", "Trigger:", WINDOW_STYLE(0), none, 0),
-                edit_trigger: make_ctrl(hinst, hwnd, font, "EDIT", "(none)", edit_ro, brd, ID_EDIT_TRIGGER),
-                btn_learn: make_ctrl(hinst, hwnd, font, "BUTTON", "Learn", push, none, ID_BTN_LEARN),
-                lbl_action_type: make_ctrl(hinst, hwnd, font, "STATIC", "Action:", WINDOW_STYLE(0), none, 0),
-                combo_action: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_ACTION),
+                lbl_action_hdr: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Button Action",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                lbl_trigger: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Trigger:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_trigger: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "(none)",
+                    edit_ro,
+                    brd,
+                    ID_EDIT_TRIGGER,
+                ),
+                btn_learn: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Learn",
+                    push,
+                    none,
+                    ID_BTN_LEARN,
+                ),
+                lbl_action_type: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Action:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                combo_action: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo,
+                    none,
+                    ID_COMBO_ACTION,
+                ),
 
-                btn_record: make_ctrl(hinst, hwnd, font, "BUTTON", "Record", push, none, ID_BTN_RECORD),
-                lbl_vk: make_ctrl(hinst, hwnd, font, "STATIC", "Key:", WINDOW_STYLE(0), none, 0),
+                btn_record: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Record",
+                    push,
+                    none,
+                    ID_BTN_RECORD,
+                ),
+                lbl_vk: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Key:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
                 combo_vk: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_VK),
                 chk_ctrl: make_ctrl(hinst, hwnd, font, "BUTTON", "Ctrl", chk, none, ID_CHK_CTRL),
-                chk_shift: make_ctrl(hinst, hwnd, font, "BUTTON", "Shift", chk, none, ID_CHK_SHIFT),
+                chk_shift: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Shift",
+                    chk,
+                    none,
+                    ID_CHK_SHIFT,
+                ),
                 chk_alt: make_ctrl(hinst, hwnd, font, "BUTTON", "Alt", chk, none, ID_CHK_ALT),
                 chk_win: make_ctrl(hinst, hwnd, font, "BUTTON", "Win", chk, none, ID_CHK_WIN),
 
-                lbl_ps_mode: make_ctrl(hinst, hwnd, font, "STATIC", "Mode:", WINDOW_STYLE(0), none, 0),
-                combo_ps_mode: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_PS_MODE),
-                lbl_ps_profile: make_ctrl(hinst, hwnd, font, "STATIC", "Profile:", WINDOW_STYLE(0), none, 0),
-                combo_ps_profile: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_PS_PROFILE),
-                lbl_ps_device: make_ctrl(hinst, hwnd, font, "STATIC", "Target:", WINDOW_STYLE(0), none, 0),
-                combo_ps_device: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_PS_DEVICE),
+                lbl_ps_mode: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Mode:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                combo_ps_mode: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo,
+                    none,
+                    ID_COMBO_PS_MODE,
+                ),
+                lbl_ps_profile: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Profile:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                combo_ps_profile: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo,
+                    none,
+                    ID_COMBO_PS_PROFILE,
+                ),
+                lbl_ps_device: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Target:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                combo_ps_device: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo,
+                    none,
+                    ID_COMBO_PS_DEVICE,
+                ),
 
-                lbl_shell_cmd: make_ctrl(hinst, hwnd, font, "STATIC", "Command:", WINDOW_STYLE(0), none, 0),
-                edit_shell_cmd: make_ctrl(hinst, hwnd, font, "EDIT", "", edit, brd, ID_EDIT_SHELL_CMD),
-                btn_shell_browse: make_ctrl(hinst, hwnd, font, "BUTTON", "Browse...", push, none, ID_BTN_SHELL_BROWSE),
-                lbl_shell_args: make_ctrl(hinst, hwnd, font, "STATIC", "Args:", WINDOW_STYLE(0), none, 0),
-                edit_shell_args: make_ctrl(hinst, hwnd, font, "EDIT", "", edit, brd, ID_EDIT_SHELL_ARGS),
-                lbl_shell_dir: make_ctrl(hinst, hwnd, font, "STATIC", "Working Dir:", WINDOW_STYLE(0), none, 0),
-                edit_shell_dir: make_ctrl(hinst, hwnd, font, "EDIT", "", edit, brd, ID_EDIT_SHELL_DIR),
-                chk_shell_hide: make_ctrl(hinst, hwnd, font, "BUTTON", "Hide window", chk, none, ID_CHK_SHELL_HIDE),
+                lbl_shell_cmd: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Command:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_shell_cmd: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "",
+                    edit,
+                    brd,
+                    ID_EDIT_SHELL_CMD,
+                ),
+                btn_shell_browse: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Browse...",
+                    push,
+                    none,
+                    ID_BTN_SHELL_BROWSE,
+                ),
+                lbl_shell_args: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Args:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_shell_args: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "",
+                    edit,
+                    brd,
+                    ID_EDIT_SHELL_ARGS,
+                ),
+                lbl_shell_dir: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Working Dir:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_shell_dir: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "",
+                    edit,
+                    brd,
+                    ID_EDIT_SHELL_DIR,
+                ),
+                chk_shell_hide: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Hide window",
+                    chk,
+                    none,
+                    ID_CHK_SHELL_HIDE,
+                ),
 
                 lbl_hint: make_ctrl(hinst, hwnd, font, "STATIC", "", WINDOW_STYLE(0), none, 0),
-                btn_save_btn: make_ctrl(hinst, hwnd, font, "BUTTON", "Save Button", push, none, ID_BTN_SAVE_BTN),
+                btn_save_btn: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Save Button",
+                    push,
+                    none,
+                    ID_BTN_SAVE_BTN,
+                ),
 
-                lbl_status: make_ctrl(hinst, hwnd, font, "STATIC", "Status: Ready", WINDOW_STYLE(0), none, 0),
-                btn_settings: make_ctrl(hinst, hwnd, font, "BUTTON", "Settings", push, none, ID_BTN_SETTINGS),
-                btn_apply: make_ctrl(hinst, hwnd, font, "BUTTON", "Apply", push, none, ID_BTN_APPLY),
-                btn_close: make_ctrl(hinst, hwnd, font, "BUTTON", "Close", push, none, ID_BTN_CLOSE),
+                lbl_status: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Status: Ready",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                btn_settings: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Settings",
+                    push,
+                    none,
+                    ID_BTN_SETTINGS,
+                ),
+                btn_apply: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Apply",
+                    push,
+                    none,
+                    ID_BTN_APPLY,
+                ),
+                btn_close: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Close",
+                    push,
+                    none,
+                    ID_BTN_CLOSE,
+                ),
             };
 
             let vk_choices = build_vk_choices();
-            for label in [
-                "NoChange",
-                "Key / Chord",
-                "ProfileSwitch",
-                "ShellCommand",
-            ] {
+            for label in ["NoChange", "Key / Chord", "ProfileSwitch", "ShellCommand"] {
                 let lw = wide(label);
                 let _ = SendMessageW(
                     ctrls.combo_action,
@@ -2566,12 +3338,7 @@ mod app {
                     Some(LPARAM(lw.as_ptr() as isize)),
                 );
             }
-            for label in [
-                "NextProfile",
-                "PrevProfile",
-                "DirectProfile",
-                "TogglePause",
-            ] {
+            for label in ["NextProfile", "PrevProfile", "DirectProfile", "TogglePause"] {
                 let lw = wide(label);
                 let _ = SendMessageW(
                     ctrls.combo_ps_mode,
@@ -2601,7 +3368,8 @@ mod app {
                 visible: start_visible,
                 active: start_visible,
                 minimized: false,
-                dialog_open: false,
+                dialog_depth: 0,
+                pending_update_events: VecDeque::new(),
                 edit_layout: false,
                 learn_active: false,
                 record_active: false,
@@ -2629,7 +3397,7 @@ mod app {
             if start_visible {
                 let _ = ShowWindow(hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(hwnd);
-                maybe_show_fallback_notice(hwnd);
+                maybe_show_fallback_notice(&state);
             }
             let _ = ready.send(Ok(hwnd.0 as isize));
 
@@ -2709,17 +3477,7 @@ mod tests {
             Some("1532"),
             Some("0084"),
         ));
-        assert!(target.matches(
-            ConfigDeviceKind::Mouse,
-            "",
-            Some("1532"),
-            Some("0084"),
-        ));
-        assert!(!target.matches(
-            ConfigDeviceKind::Mouse,
-            "",
-            Some("046D"),
-            Some("C31C"),
-        ));
+        assert!(target.matches(ConfigDeviceKind::Mouse, "", Some("1532"), Some("0084"),));
+        assert!(!target.matches(ConfigDeviceKind::Mouse, "", Some("046D"), Some("C31C"),));
     }
 }

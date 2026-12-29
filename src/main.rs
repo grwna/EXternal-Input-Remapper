@@ -18,7 +18,10 @@ Emergency pause toggle: Ctrl+Alt+Shift+F12.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a != "--minimized") {
+    if args
+        .iter()
+        .any(|a| a != "--minimized" && a != "--after-update")
+    {
         attach_or_alloc_console();
     }
     if args.iter().any(|a| a == "--help" || a == "-h") {
@@ -30,6 +33,7 @@ fn main() {
     let mut debug = false;
     let mut minimized = false;
     let mut console = false;
+    let mut after_update = false;
     let mut remap: Option<(String, String)> = None;
     let mut i = 0;
     while i < args.len() {
@@ -38,6 +42,7 @@ fn main() {
             "--debug-input" => debug = true,
             "--minimized" => minimized = true,
             "--console" => console = true,
+            "--after-update" => after_update = true,
             "--test-remap" => {
                 let Some(val) = args.get(i + 1) else {
                     eprintln!("--test-remap requires a VID:PID argument, for example 046D:C31C");
@@ -46,7 +51,9 @@ fn main() {
                 match input_remapper::device::parse_vid_pid_arg(val) {
                     Some(target) => remap = Some(target),
                     None => {
-                        eprintln!("--test-remap requires a VID:PID argument, for example 046D:C31C");
+                        eprintln!(
+                            "--test-remap requires a VID:PID argument, for example 046D:C31C"
+                        );
                         std::process::exit(2);
                     }
                 }
@@ -65,7 +72,7 @@ fn main() {
     } else if remap.is_some() || (debug && !console) {
         run_cli_mode(debug, remap)
     } else {
-        run_tray_mode(minimized, debug)
+        run_tray_mode(minimized, debug, after_update)
     };
     std::process::exit(code);
 }
@@ -154,27 +161,33 @@ impl Drop for MutexGuard {
 }
 
 #[cfg(windows)]
-fn acquire_single_instance() -> Result<Option<MutexGuard>, String> {
+fn acquire_single_instance(wait_after_update: bool) -> Result<Option<MutexGuard>, String> {
     use windows::core::w;
     use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS};
     use windows::Win32::System::Threading::CreateMutexW;
 
     let name = w!("Local\\input-remapper-single-instance");
-    unsafe {
-        let handle = CreateMutexW(None, false, name)
-            .map_err(|e| format!("CreateMutexW failed: {e}"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            let _ = input_remapper::tray::notify_existing_instance();
+    let max_attempts = if wait_after_update { 50 } else { 1 };
+    for attempt in 0..max_attempts {
+        unsafe {
+            let handle =
+                CreateMutexW(None, false, name).map_err(|e| format!("CreateMutexW failed: {e}"))?;
+            if GetLastError() != ERROR_ALREADY_EXISTS {
+                return Ok(Some(MutexGuard { handle }));
+            }
             let _ = windows::Win32::Foundation::CloseHandle(handle);
-            return Ok(None);
         }
-        Ok(Some(MutexGuard { handle }))
+        if attempt + 1 < max_attempts {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
+    let _ = input_remapper::tray::notify_existing_instance();
+    Ok(None)
 }
 
 #[cfg(windows)]
-fn run_tray_mode(minimized: bool, debug: bool) -> i32 {
-    let _guard = match acquire_single_instance() {
+fn run_tray_mode(minimized: bool, debug: bool, after_update: bool) -> i32 {
+    let _guard = match acquire_single_instance(after_update) {
         Ok(Some(g)) => g,
         Ok(None) => {
             println!("{APP_NAME}: already running.");
@@ -185,6 +198,7 @@ fn run_tray_mode(minimized: bool, debug: bool) -> i32 {
             return 1;
         }
     };
+    input_remapper::updater::cleanup_old_binary(after_update);
     let path = input_remapper::config::config_path();
     println!("{APP_NAME}: loading config from {}", path.display());
     let cfg = input_remapper::hook::Config {
@@ -216,7 +230,7 @@ fn run_cli_mode(_debug: bool, _remap: Option<(String, String)>) -> i32 {
 }
 
 #[cfg(not(windows))]
-fn run_tray_mode(_minimized: bool, _debug: bool) -> i32 {
+fn run_tray_mode(_minimized: bool, _debug: bool, _after_update: bool) -> i32 {
     eprintln!("{APP_NAME}: tray mode is only available on Windows");
     1
 }

@@ -4,6 +4,7 @@ pub mod device;
 pub mod hid;
 pub mod input;
 pub mod ui;
+pub mod updater;
 pub mod worker;
 
 #[cfg(windows)]

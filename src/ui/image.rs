@@ -162,9 +162,10 @@ pub fn copy_image_to_assets(
         .unwrap_or_else(|| "png".into());
     let file_name = format!("{}.{}", sanitize_stem(device_id), ext);
     let dst = assets_dir.join(&file_name);
-    let same = src.canonicalize().ok().is_some_and(|s| {
-        dst.canonicalize().ok().is_some_and(|d| s == d)
-    });
+    let same = src
+        .canonicalize()
+        .ok()
+        .is_some_and(|s| dst.canonicalize().ok().is_some_and(|d| s == d));
     if !same {
         fs::copy(src, &dst)
             .map_err(|e| format!("failed to copy {} -> {}: {e}", src.display(), dst.display()))?;

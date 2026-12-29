@@ -10,19 +10,18 @@ use windows::Win32::System::Com::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    ShellExecuteW, Shell_NotifyIconW, NIIF_INFO, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP,
-    NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+    ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+    NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-    DestroyMenu, DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
-    GetWindowLongPtrW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
-    RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW,
-    TrackPopupMenu, TranslateMessage, GWLP_USERDATA, IDI_APPLICATION, MF_BYCOMMAND, MF_CHECKED,
-    MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNORMAL,
-    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
-    WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
-    WS_OVERLAPPEDWINDOW,
+    AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
+    LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
+    SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage,
+    GWLP_USERDATA, IDI_APPLICATION, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
+    MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
+    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
+    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
 };
 
 pub const TRAY_WINDOW_CLASS: &str = "InputRemapperTrayWindow";
@@ -38,6 +37,7 @@ const ID_RELOAD_CONFIG: usize = 1002;
 const ID_RUN_AT_STARTUP: usize = 1003;
 const ID_OPEN_CONFIG_FOLDER: usize = 1004;
 const ID_EXIT: usize = 1005;
+const ID_CHECK_UPDATES: usize = 1006;
 const ID_PROFILE_BASE: usize = 2000;
 
 #[derive(Debug, Clone)]
@@ -62,6 +62,7 @@ pub enum TrayEvent {
     ReloadConfig,
     ToggleStartup,
     OpenConfigFolder,
+    CheckUpdates,
     FocusUi,
     Exit,
 }
@@ -80,8 +81,7 @@ struct ComGuard {
 
 impl ComGuard {
     fn init_sta() -> Self {
-        let hr =
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         Self {
             should_uninit: hr.is_ok(),
         }
@@ -325,6 +325,7 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayState) {
         ID_OPEN_CONFIG_FOLDER,
         w!("Open Config Folder"),
     );
+    let _ = AppendMenuW(menu, MF_STRING, ID_CHECK_UPDATES, w!("Check for Updates"));
     let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
     let _ = AppendMenuW(menu, MF_STRING, ID_EXIT, w!("Exit"));
 
@@ -353,9 +354,11 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayState) {
         ID_RELOAD_CONFIG => (state.event_fn)(TrayEvent::ReloadConfig),
         ID_RUN_AT_STARTUP => (state.event_fn)(TrayEvent::ToggleStartup),
         ID_OPEN_CONFIG_FOLDER => (state.event_fn)(TrayEvent::OpenConfigFolder),
+        ID_CHECK_UPDATES => (state.event_fn)(TrayEvent::CheckUpdates),
         ID_EXIT => (state.event_fn)(TrayEvent::Exit),
         id if id >= ID_PROFILE_BASE => {
-            if let Some((_, device_id, profile)) = profile_map.into_iter().find(|(k, _, _)| *k == id)
+            if let Some((_, device_id, profile)) =
+                profile_map.into_iter().find(|(k, _, _)| *k == id)
             {
                 (state.event_fn)(TrayEvent::SwitchProfile { device_id, profile });
             }

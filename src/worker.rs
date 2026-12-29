@@ -88,8 +88,19 @@ fn should_use_shell_execute(command: &str) -> bool {
     };
     matches!(
         ext,
-        "bat" | "cmd" | "lnk" | "ps1" | "vbs" | "url" | "txt" | "pdf" | "doc" | "docx" | "xlsx"
-            | "html" | "htm"
+        "bat"
+            | "cmd"
+            | "lnk"
+            | "ps1"
+            | "vbs"
+            | "url"
+            | "txt"
+            | "pdf"
+            | "doc"
+            | "docx"
+            | "xlsx"
+            | "html"
+            | "htm"
     )
 }
 
@@ -130,8 +141,7 @@ impl ComGuard {
         use windows::Win32::System::Com::{
             CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
         };
-        let hr =
-            unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
         Self {
             should_uninit: hr.is_ok(),
         }
@@ -178,7 +188,11 @@ fn run_shell_execute(job: &ShellJob) {
         .as_deref()
         .filter(|s| !s.is_empty())
         .map(|s| s.encode_utf16().chain(Some(0)).collect());
-    let show = if job.hide_window { SW_HIDE } else { SW_SHOWNORMAL };
+    let show = if job.hide_window {
+        SW_HIDE
+    } else {
+        SW_SHOWNORMAL
+    };
 
     unsafe {
         let res = ShellExecuteW(
@@ -267,7 +281,10 @@ fn execute_job(job: &ShellJob) {
             run_shell_execute(job);
         }
         Err(e) => {
-            eprintln!("[worker] CreateProcessW failed for \"{}\": {e}", job.command);
+            eprintln!(
+                "[worker] CreateProcessW failed for \"{}\": {e}",
+                job.command
+            );
         }
     }
 }

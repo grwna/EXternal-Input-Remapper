@@ -41,7 +41,10 @@ pub enum MatchKind {
 
 // Extracts upper-cased VID and PID from an interface path
 pub fn parse_vid_pid(interface_path: &str) -> (Option<String>, Option<String>) {
-    (find_hex(interface_path, "VID_"), find_hex(interface_path, "PID_"))
+    (
+        find_hex(interface_path, "VID_"),
+        find_hex(interface_path, "PID_"),
+    )
 }
 
 fn find_hex(path: &str, tag: &str) -> Option<String> {
@@ -51,7 +54,11 @@ fn find_hex(path: &str, tag: &str) -> Option<String> {
         .chars()
         .take_while(|c| c.is_ascii_hexdigit())
         .collect();
-    if hex.is_empty() { None } else { Some(hex) }
+    if hex.is_empty() {
+        None
+    } else {
+        Some(hex)
+    }
 }
 
 // Parses "VID:PID" as typed on the command line
@@ -120,16 +127,24 @@ impl DeviceRegistry {
         self.devices
             .values()
             .find(|d| {
-                d.vid.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(vid))
-                    && d.pid.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(pid))
+                d.vid
+                    .as_deref()
+                    .is_some_and(|v| v.eq_ignore_ascii_case(vid))
+                    && d.pid
+                        .as_deref()
+                        .is_some_and(|p| p.eq_ignore_ascii_case(pid))
             })
             .map(|d| (d, MatchKind::VidPidFallback))
     }
 
     pub fn hdevice_matches(&self, hdevice: isize, vid: &str, pid: &str) -> bool {
         self.get(hdevice).is_some_and(|d| {
-            d.vid.as_deref().is_some_and(|v| v.eq_ignore_ascii_case(vid))
-                && d.pid.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(pid))
+            d.vid
+                .as_deref()
+                .is_some_and(|v| v.eq_ignore_ascii_case(vid))
+                && d.pid
+                    .as_deref()
+                    .is_some_and(|p| p.eq_ignore_ascii_case(pid))
         })
     }
 }
@@ -187,7 +202,13 @@ mod win {
                 return None;
             };
             let (vid, pid) = parse_vid_pid(&interface_path);
-            Some(DeviceInfo { hdevice: handle.0 as isize, kind, interface_path, vid, pid })
+            Some(DeviceInfo {
+                hdevice: handle.0 as isize,
+                kind,
+                interface_path,
+                vid,
+                pid,
+            })
         }
     }
 
@@ -221,16 +242,26 @@ pub use win::{device_info_for, enumerate_devices};
 mod tests {
     use super::*;
 
-    const KB: &str = r"\\?\HID#VID_046d&PID_C31C#7&abc&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+    const KB: &str =
+        r"\\?\HID#VID_046d&PID_C31C#7&abc&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
 
     fn dev(h: isize, path: &str) -> DeviceInfo {
         let (vid, pid) = parse_vid_pid(path);
-        DeviceInfo { hdevice: h, kind: DeviceKind::Keyboard, interface_path: path.into(), vid, pid }
+        DeviceInfo {
+            hdevice: h,
+            kind: DeviceKind::Keyboard,
+            interface_path: path.into(),
+            vid,
+            pid,
+        }
     }
 
     #[test]
     fn parses_vid_pid_case_insensitive() {
-        assert_eq!(parse_vid_pid(KB), (Some("046D".into()), Some("C31C".into())));
+        assert_eq!(
+            parse_vid_pid(KB),
+            (Some("046D".into()), Some("C31C".into()))
+        );
         assert_eq!(
             parse_vid_pid(r"\\?\hid#vid_1a2b&pid_00ff#x"),
             (Some("1A2B".into()), Some("00FF".into()))
@@ -241,7 +272,10 @@ mod tests {
 
     #[test]
     fn parses_cli_arg() {
-        assert_eq!(parse_vid_pid_arg("046d:c31c"), Some(("046D".into(), "C31C".into())));
+        assert_eq!(
+            parse_vid_pid_arg("046d:c31c"),
+            Some(("046D".into(), "C31C".into()))
+        );
         assert_eq!(parse_vid_pid_arg("zz:1"), None);
         assert_eq!(parse_vid_pid_arg("046d"), None);
     }
