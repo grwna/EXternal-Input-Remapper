@@ -1,0 +1,61 @@
+# Continuous integration: formatting, linting, tests, and Windows GNU + MSVC builds.
+# Also called by release.yml before publishing a release.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  check-linux-gnu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install MinGW-w64 cross-compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Add Windows GNU Rust target
+        run: rustup target add x86_64-pc-windows-gnu
+
+      - name: Run checks
+        run: tools/check.sh all
+
+  check-windows-msvc:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Lint (MSVC)
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test (MSVC)
+        run: cargo test --locked
+
+      - name: Build release (MSVC)
+        run: cargo build --locked --release
