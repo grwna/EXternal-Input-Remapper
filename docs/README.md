@@ -17,4 +17,3 @@
 | [Development](development.md) | Local setup (WSL2 cross-compile + Windows MSVC), git hooks, and checks |
 | [Testing](testing.md) | Unit tests, CI coverage, and manual Windows hardware checklist |
 | [Releasing](releasing.md) | Versioning, tagging, and checksum verification |
-| [Temporary gaps](gaps.md) | Remaining temporary gaps and polish items |
