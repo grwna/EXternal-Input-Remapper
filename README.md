@@ -2,6 +2,18 @@
 
 Native Windows 10/11 input remapper in Rust. Remaps external USB keyboards/numpads (via a one-time `WinUSB` setup, USB only) and mouse buttons under independent per-device profiles without kernel filter drivers (`Interception`) or DLL injection.
 
+## Why did I make this?
+
+I wanted programmable macros on Windows without paying for a dedicated macropad. The budget workaround was pairing a cheap wireless numpad with the macro side buttons on a non-programmable wireless mouse I already owned.
+
+The tools I tried did not cover that setup well:
+
+- **X-Mouse Button Control (XMBC)** handles remapping mouse side buttons, but cannot isolate or remap a secondary numpad.
+- **AutoHotInterception** isolates separate keyboards and mice, but depends on the kernel-level `Interception` driver, which gets flagged by kernel-level anti-cheats.
+- **LuaMacros** is unmaintained and unreliable on modern Windows.
+
+I built EXIR to handle both devices in one lightweight app, with profiles per device and no kernel filter drivers or DLL injection.
+
 ## Features
 
 - **External USB keyboards:** Isolates external USB keyboards and numpads using Microsoft's built-in `WinUSB` driver while leaving your primary keyboard untouched, with an `Ignore NumLock` option and `hid_aliases` to normalize numpad keys that change when NumLock is off.
