@@ -1,0 +1,28 @@
+# Releasing
+
+Versions follow [Semantic Versioning](https://semver.org/) (`MAJOR.MINOR.PATCH`). Pre-releases use a hyphen suffix such as `v0.2.0-rc1`.
+
+## Release checklist
+
+1. Update `version` in `Cargo.toml` and refresh `Cargo.lock` (`cargo check`).
+2. Move entries in `CHANGELOG.md` from `## [Unreleased]` under `## [X.Y.Z] - YYYY-MM-DD`, leaving an empty `## [Unreleased]` section at the top.
+3. Run `tools/check.sh all` and complete the manual Windows checklist in [docs/testing.md](testing.md).
+4. Commit the version bump and changelog, then tag and push:
+   ```sh
+   git tag vX.Y.Z
+   git push origin main vX.Y.Z
+   ```
+
+## What CI publishes
+
+Pushing a `v*` tag triggers `.github/workflows/release.yml`:
+1. Runs `.github/workflows/ci.yml` (both Linux GNU and Windows MSVC checks).
+2. Runs `tools/package_release.sh --tag "$GITHUB_REF_NAME"`, which builds the stripped release `.exe`, copies it to `dist/input-remapper-<tag>-x86_64-windows.exe`, and generates `SHA256SUMS.txt` and `SHA512SUMS.txt`.
+3. Assembles release notes from `CHANGELOG.md`, GitHub's generated PR list, and `verification.md` via `tools/release_notes.py`.
+4. Creates the GitHub Release (marked pre-release automatically if the tag contains `-`).
+
+## Local packaging dry run
+
+```sh
+tools/package_release.sh --tag v0.1.0-test
+```
