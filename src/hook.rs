@@ -93,6 +93,7 @@ struct Shared {
     winusb_scan_in_flight: Arc<AtomicBool>,
     winusb_scan_pending: AtomicBool,
     active_winusb_paths: Arc<Mutex<HashSet<String>>>,
+    connected_winusb_paths: Arc<RwLock<HashSet<String>>>,
     winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
     detect_winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
 }
@@ -330,7 +331,15 @@ impl Shared {
         if let Ok(mut list) = self.detect_winusb_handles.lock() {
             list.retain(|h| !h.is_finished());
         }
-        for dev in enumerate_winusb_devices() {
+        let devices = enumerate_winusb_devices();
+        let connected_set: HashSet<String> = devices
+            .iter()
+            .map(|d| d.interface_path.to_ascii_lowercase())
+            .collect();
+        if let Ok(mut guard) = self.connected_winusb_paths.write() {
+            *guard = connected_set.clone();
+        }
+        for dev in devices {
             if self.stop.load(Ordering::SeqCst) {
                 break;
             }
@@ -344,11 +353,12 @@ impl Shared {
                 }
             } else if self.live_config {
                 let matched = self.app_config.read().ok().is_some_and(|cfg| {
-                    cfg.find_device_id(
+                    cfg.find_device_id_with_presence(
                         ConfigDeviceKind::WinusbKeyboard,
                         &dev.interface_path,
                         dev.vid.as_deref(),
                         dev.pid.as_deref(),
+                        |p| connected_set.contains(&p.to_ascii_lowercase()),
                     )
                     .is_some()
                 });
@@ -360,6 +370,7 @@ impl Shared {
                             config_saver,
                             profile_generation: Arc::clone(&self.profile_generation),
                             learn_target: Arc::clone(&self.learn_target),
+                            connected_paths: Arc::clone(&self.connected_winusb_paths),
                             ui_tap: Some(Arc::clone(&ui_tap)),
                         })
                 } else if detect_on {
@@ -1433,6 +1444,7 @@ pub fn run(options: Config) -> Result<(), String> {
         winusb_scan_in_flight: Arc::new(AtomicBool::new(false)),
         winusb_scan_pending: AtomicBool::new(false),
         active_winusb_paths: Arc::new(Mutex::new(HashSet::new())),
+        connected_winusb_paths: Arc::new(RwLock::new(HashSet::new())),
         winusb_handles: Mutex::new(Vec::new()),
         detect_winusb_handles: Mutex::new(Vec::new()),
     };

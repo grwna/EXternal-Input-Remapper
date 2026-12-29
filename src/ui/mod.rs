@@ -51,7 +51,7 @@ mod app {
     use crate::input::{Action, InputTrigger, MouseTrigger, ProfileSwitchMode};
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
     use crate::ui::canvas_math::{
-        auto_grid_rect, format_action_short, format_trigger_short, vk_name,
+        auto_grid_rect, format_action_short, format_trigger_short, next_wheel_zoom, vk_name,
     };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
@@ -3321,12 +3321,14 @@ mod app {
                 }
                 WM_MOUSEWHEEL => {
                     let keys = (wparam.0 & 0xFFFF) as u32;
-                    if keys & 0x0008 != 0 {
-                        let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                    let delta = ((wparam.0 >> 16) & 0xFFFF) as u16 as i16;
+                    let next = {
+                        let st = data.state.borrow();
+                        next_wheel_zoom(st.show_image_view, st.ctrls.canvas.zoom(), keys, delta)
+                    };
+                    if let Some(next) = next {
                         if delta != 0 {
-                            let step = (delta as f32 / 120.0) * 0.15;
                             let st = data.state.borrow();
-                            let next = st.ctrls.canvas.zoom() + step;
                             st.ctrls.canvas.set_zoom(next);
                         }
                         return LRESULT(0);

@@ -10,7 +10,7 @@ const USAGE: &str = "Usage:
   exir --console --debug-input Run GUI and system tray with verbose input logs
   exir --list-devices          List detected keyboards and mice
   exir --debug-input           Log raw and hook input events (CLI only)
-  exir --test-remap VID:PID    Isolate one device and apply the Phase 1 test remap
+  exir --test-remap VID:PID    Isolate one device and apply the built-in test remap
   exir --help                  Show this help
 
 Test remap: mouse XButton1 -> Enter, keyboard Numpad Enter / Numpad 0 -> Ctrl+Shift+S.
@@ -233,4 +233,15 @@ fn run_cli_mode(_debug: bool, _remap: Option<(String, String)>) -> i32 {
 fn run_tray_mode(_minimized: bool, _debug: bool, _after_update: bool) -> i32 {
     eprintln!("{APP_NAME}: tray mode is only available on Windows");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::USAGE;
+
+    #[test]
+    fn usage_does_not_leak_internal_phase_names() {
+        assert!(!USAGE.contains("Phase 1"));
+        assert!(USAGE.contains("--test-remap"));
+    }
 }

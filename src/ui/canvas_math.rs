@@ -64,6 +64,30 @@ pub fn aspect_fit_rect(canvas_w: i32, canvas_h: i32, img_w: i32, img_h: i32) -> 
     }
 }
 
+fn clamp_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() {
+        zoom.clamp(MIN_ZOOM, MAX_ZOOM)
+    } else {
+        1.0
+    }
+}
+
+// Applies a Ctrl+wheel step only while the image view is visible
+pub fn next_wheel_zoom(
+    show_image_view: bool,
+    current_zoom: f32,
+    keys: u32,
+    delta: i16,
+) -> Option<f32> {
+    if !show_image_view || (keys & 0x0008) == 0 {
+        return None;
+    }
+    if delta == 0 {
+        return Some(clamp_zoom(current_zoom));
+    }
+    Some(clamp_zoom(current_zoom + (delta as f32 / 120.0) * 0.15))
+}
+
 // Scales the aspect-fit image rect around the canvas center, clamping zoom to 0.25..=2.0
 pub fn scaled_fit_rect(
     canvas_w: i32,
@@ -76,11 +100,7 @@ pub fn scaled_fit_rect(
     if canvas_w <= 0 || canvas_h <= 0 || img_w <= 0 || img_h <= 0 {
         return fit;
     }
-    let z = if zoom.is_finite() {
-        zoom.clamp(MIN_ZOOM, MAX_ZOOM) as f64
-    } else {
-        1.0
-    };
+    let z = clamp_zoom(zoom) as f64;
     if (z - 1.0).abs() < 1e-6 {
         return fit;
     }
@@ -675,6 +695,25 @@ mod tests {
             }),
             "script.exe"
         );
+    }
+
+    #[test]
+    fn next_wheel_zoom_requires_image_view_and_control() {
+        assert_eq!(next_wheel_zoom(false, 1.0, 0x0008, 120), None);
+        assert_eq!(next_wheel_zoom(true, 1.0, 0, 120), None);
+    }
+
+    #[test]
+    fn next_wheel_zoom_handles_zero_and_clamps() {
+        const MK_CONTROL: u32 = 0x0008;
+        assert_eq!(next_wheel_zoom(true, 1.5, MK_CONTROL, 0), Some(1.5));
+        assert_eq!(next_wheel_zoom(true, 9.0, MK_CONTROL, 0), Some(MAX_ZOOM));
+        let zoomed_in = next_wheel_zoom(true, 1.0, MK_CONTROL, 120).unwrap();
+        assert!((zoomed_in - 1.15).abs() < 1e-6);
+        let zoomed_out = next_wheel_zoom(true, 1.0, MK_CONTROL, -120).unwrap();
+        assert!((zoomed_out - 0.85).abs() < 1e-6);
+        assert_eq!(next_wheel_zoom(true, 1.95, MK_CONTROL, 120), Some(MAX_ZOOM));
+        assert_eq!(next_wheel_zoom(true, 0.3, MK_CONTROL, -120), Some(MIN_ZOOM));
     }
 
     #[test]

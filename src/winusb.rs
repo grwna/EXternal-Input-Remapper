@@ -1,4 +1,6 @@
-use crate::config::{AppConfig, ConfigDeviceKind, ConfigSaverTrigger, ResolvedAction};
+use crate::config::{
+    resolve_and_update_device_id, AppConfig, ConfigDeviceKind, ConfigSaverTrigger, ResolvedAction,
+};
 use crate::device::parse_vid_pid;
 use crate::hid::{hid_usage_name, hid_usage_to_key_trigger, hid_usage_to_vk, HidReportDiff};
 use crate::input::{
@@ -83,6 +85,7 @@ pub enum WinUsbMode {
         config_saver: ConfigSaverTrigger,
         profile_generation: Arc<AtomicU64>,
         learn_target: Arc<RwLock<Option<crate::ui::LearnTarget>>>,
+        connected_paths: Arc<RwLock<HashSet<String>>>,
         ui_tap: Option<UiEventTap>,
     },
 }
@@ -579,6 +582,7 @@ pub fn spawn_winusb_reader(
             }
         }
     }
+    let disconnect_key = active_key.clone();
     Some(std::thread::spawn(move || {
         let _guard = ActivePathGuard {
             active: active_paths,
@@ -624,31 +628,30 @@ pub fn spawn_winusb_reader(
             let WinUsbMode::LiveConfig {
                 config,
                 config_saver,
+                connected_paths,
                 ..
             } = mode
             else {
                 return None;
             };
-            let found = config.read().ok().and_then(|cfg| {
-                cfg.find_device_id(
-                    ConfigDeviceKind::WinusbKeyboard,
-                    &info.interface_path,
-                    info.vid.as_deref(),
-                    info.pid.as_deref(),
-                )
-            });
-            let (id, fallback_used) = found?;
-            if fallback_used {
-                let updated = config
-                    .write()
-                    .ok()
-                    .is_some_and(|mut cfg| cfg.update_interface_path(&id, &info.interface_path));
-                if updated {
-                    let _ = log_tx.send(format!(
-                        "[winusb] updated interface_path for device={id} via VID:PID fallback"
-                    ));
-                    config_saver.request_save();
-                }
+            let (id, updated) = resolve_and_update_device_id(
+                config,
+                ConfigDeviceKind::WinusbKeyboard,
+                &info.interface_path,
+                info.vid.as_deref(),
+                info.pid.as_deref(),
+                |p| {
+                    connected_paths
+                        .read()
+                        .ok()
+                        .is_some_and(|set| set.contains(&p.to_ascii_lowercase()))
+                },
+            )?;
+            if updated {
+                let _ = log_tx.send(format!(
+                    "[winusb] updated interface_path for device={id} via VID:PID fallback"
+                ));
+                config_saver.request_save();
             }
             Some(id)
         };
@@ -713,6 +716,14 @@ pub fn spawn_winusb_reader(
                     || code == ERROR_BAD_COMMAND
                     || code == ERROR_OPERATION_ABORTED
                 {
+                    if let WinUsbMode::LiveConfig {
+                        connected_paths, ..
+                    } = &mode
+                    {
+                        if let Ok(mut set) = connected_paths.write() {
+                            set.remove(&disconnect_key);
+                        }
+                    }
                     let _ = log_tx.send(format!("[winusb] disconnected VID:PID={vp}"));
                 } else {
                     let _ = log_tx.send(format!("[winusb] read error VID:PID={vp}: {e}"));

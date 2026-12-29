@@ -402,6 +402,34 @@ impl AppConfig {
     }
 }
 
+pub fn resolve_and_update_device_id<F>(
+    config: &RwLock<AppConfig>,
+    kind: ConfigDeviceKind,
+    interface_path: &str,
+    vid: Option<&str>,
+    pid: Option<&str>,
+    is_path_connected: F,
+) -> Option<(String, bool)>
+where
+    F: Fn(&str) -> bool,
+{
+    let (id, fallback_used) = {
+        let cfg = config.read().ok()?;
+        cfg.find_device_id_with_presence(kind, interface_path, vid, pid, &is_path_connected)?
+    };
+    if !fallback_used {
+        return Some((id, false));
+    }
+    let mut cfg = config.write().ok()?;
+    let (id, fallback_used) =
+        cfg.find_device_id_with_presence(kind, interface_path, vid, pid, &is_path_connected)?;
+    if !fallback_used {
+        return Some((id, false));
+    }
+    let updated = cfg.update_interface_path(&id, interface_path);
+    Some((id, updated))
+}
+
 pub fn load_config(path: &Path) -> Result<AppConfig, String> {
     if !path.exists() {
         return Ok(AppConfig::default());
@@ -1147,6 +1175,106 @@ command = "cmd.exe"
             ),
             Some(("mouse_1".into(), true))
         );
+    }
+
+    const KB_PATH_1: &str = r"\\?\usb#vid_046d&pid_c31c#port1";
+    const KB_PATH_2: &str = r"\\?\usb#vid_046d&pid_c31c#port2";
+    const KB_PATH_3: &str = r"\\?\usb#vid_046d&pid_c31c#port3";
+    const KB_PATH_4: &str = r"\\?\usb#vid_046d&pid_c31c#port4";
+
+    fn config_with_two_keyboards() -> AppConfig {
+        let mut cfg = sample_config();
+        let mut kb_2 = cfg.devices["kb_1"].clone();
+        kb_2.display_name = "USB Numpad 2".into();
+        kb_2.interface_path = KB_PATH_2.into();
+        cfg.devices.insert("kb_2".into(), kb_2);
+        cfg
+    }
+
+    fn is_connected(paths: &[&str], path: &str) -> bool {
+        paths.iter().any(|p| p.eq_ignore_ascii_case(path))
+    }
+
+    #[test]
+    fn resolve_unconfigured_sibling_blocked_while_kb_1_connected() {
+        let config = RwLock::new(sample_config());
+        let result = resolve_and_update_device_id(
+            &config,
+            ConfigDeviceKind::WinusbKeyboard,
+            KB_PATH_2,
+            Some("046D"),
+            Some("C31C"),
+            |p| is_connected(&[KB_PATH_1, KB_PATH_2], p),
+        );
+        assert_eq!(result, None);
+        assert_eq!(
+            config.read().unwrap().devices["kb_1"].interface_path,
+            KB_PATH_1
+        );
+    }
+
+    #[test]
+    fn resolve_moved_kb_2_updates_only_kb_2() {
+        let config = RwLock::new(config_with_two_keyboards());
+        let result = resolve_and_update_device_id(
+            &config,
+            ConfigDeviceKind::WinusbKeyboard,
+            KB_PATH_3,
+            Some("046d"),
+            Some("c31c"),
+            |p| is_connected(&[KB_PATH_1, KB_PATH_3], p),
+        );
+        assert_eq!(result, Some(("kb_2".into(), true)));
+        let cfg = config.read().unwrap();
+        assert_eq!(cfg.devices["kb_1"].interface_path, KB_PATH_1);
+        assert_eq!(cfg.devices["kb_2"].interface_path, KB_PATH_3);
+    }
+
+    #[test]
+    fn resolve_deleted_kb_2_returns_none_while_kb_1_connected() {
+        let mut cfg = config_with_two_keyboards();
+        cfg.devices.remove("kb_2");
+        let config = RwLock::new(cfg);
+        let result = resolve_and_update_device_id(
+            &config,
+            ConfigDeviceKind::WinusbKeyboard,
+            KB_PATH_2,
+            Some("046D"),
+            Some("C31C"),
+            |p| is_connected(&[KB_PATH_1, KB_PATH_2], p),
+        );
+        assert_eq!(result, None);
+        assert_eq!(
+            config.read().unwrap().devices["kb_1"].interface_path,
+            KB_PATH_1
+        );
+    }
+
+    #[test]
+    fn resolve_dual_port_move_claims_both_keyboards() {
+        let config = RwLock::new(config_with_two_keyboards());
+        let connected = |p: &str| is_connected(&[KB_PATH_3, KB_PATH_4], p);
+        let first = resolve_and_update_device_id(
+            &config,
+            ConfigDeviceKind::WinusbKeyboard,
+            KB_PATH_3,
+            Some("046D"),
+            Some("C31C"),
+            connected,
+        );
+        assert_eq!(first, Some(("kb_1".into(), true)));
+        let second = resolve_and_update_device_id(
+            &config,
+            ConfigDeviceKind::WinusbKeyboard,
+            KB_PATH_4,
+            Some("046D"),
+            Some("C31C"),
+            connected,
+        );
+        assert_eq!(second, Some(("kb_2".into(), true)));
+        let cfg = config.read().unwrap();
+        assert_eq!(cfg.devices["kb_1"].interface_path, KB_PATH_3);
+        assert_eq!(cfg.devices["kb_2"].interface_path, KB_PATH_4);
     }
 
     #[test]
