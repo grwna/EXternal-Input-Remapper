@@ -31,7 +31,7 @@ Two separate input paths run side by side:
 | `src/config.rs` | `config.toml` schema, portable-first + AppData fallback resolver, backup on parse error, coalescing atomic saver, startup registry, Clear Data |
 | `src/worker.rs` | Background thread executing `ShellCommand` via `CreateProcessW` (including `.ps1` via PowerShell) / COM-initialized `ShellExecuteW` |
 | `src/updater.rs` | Native `WinHTTP` GitHub Releases checker, HTTPS/host-allowlist downloader, in-memory pure-Rust SHA-256 verifier, atomic `.old`/`.new` binary swap |
-| `src/tray.rs` | Native `Shell_NotifyIconW` icon, async command queue, context menu, `WM_TASKBARCREATED` recovery |
+| `src/tray.rs` | Native `Shell_NotifyIconW` icon, async command queue, context menu, `WM_TASKBARCREATED` recovery, and the light-theme interactive tray popup |
 | `src/ui/canvas_math.rs` | Pure geometry: aspect-fit, zoom scaling, auto-grid layout, normalized/pixel conversion, hit-testing, short labels |
 | `src/ui/image.rs` | WIC PNG/BMP/JPG loader (pre-composited PBGRA DIB) and asset copying |
 | `src/ui/canvas.rs` | Double-buffered GDI visual mapper control (`ExirCanvas`) |

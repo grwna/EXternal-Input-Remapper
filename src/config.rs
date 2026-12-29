@@ -129,6 +129,23 @@ pub fn assets_dir() -> PathBuf {
     app_data_dir().join("assets")
 }
 
+// Formats the system tray tooltip with one device per line
+pub fn format_tray_tooltip(paused: bool, devices: &[(&str, &str)]) -> String {
+    let header = if paused {
+        format!("{APP_NAME} (paused)")
+    } else {
+        APP_NAME.to_string()
+    };
+    if devices.is_empty() {
+        return header;
+    }
+    let lines: Vec<String> = devices
+        .iter()
+        .map(|(name, profile)| format!("{name}: {profile}"))
+        .collect();
+    format!("{header}\n{}", lines.join("\n"))
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     #[serde(default)]
@@ -220,6 +237,60 @@ impl DeviceConfig {
             }
         }
         out
+    }
+
+    // Sorts buttons A-Z by trigger label, or Z-A when already sorted A-Z
+    // Returns Some(ascending) if the order changed
+    pub fn toggle_sort_buttons_by_label<F>(&mut self, mut label_fn: F) -> Option<bool>
+    where
+        F: FnMut(&InputTrigger) -> String,
+    {
+        if self.buttons.len() < 2 {
+            return None;
+        }
+        let mut keys: Vec<(usize, String, String)> = self
+            .buttons
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, label_fn(&b.trigger).to_ascii_lowercase(), b.id.clone()))
+            .collect();
+        let ascending = !keys
+            .windows(2)
+            .all(|w| (&w[0].1, &w[0].2) <= (&w[1].1, &w[1].2));
+        keys.sort_by(|a, b| {
+            let ord = a.1.cmp(&b.1).then_with(|| a.2.cmp(&b.2));
+            if ascending {
+                ord
+            } else {
+                ord.reverse()
+            }
+        });
+        let changed = keys
+            .iter()
+            .enumerate()
+            .any(|(new_i, (old_i, _, _))| new_i != *old_i);
+        if !changed {
+            return None;
+        }
+        let old = std::mem::take(&mut self.buttons);
+        self.buttons = keys.into_iter().map(|(i, _, _)| old[i].clone()).collect();
+        Some(ascending)
+    }
+
+    // Moves a button up (delta < 0) or down (delta > 0) by one position
+    pub fn move_button(&mut self, button_id: &str, delta: isize) -> bool {
+        let Some(idx) = self.buttons.iter().position(|b| b.id == button_id) else {
+            return false;
+        };
+        if delta < 0 && idx > 0 {
+            self.buttons.swap(idx, idx - 1);
+            true
+        } else if delta > 0 && idx + 1 < self.buttons.len() {
+            self.buttons.swap(idx, idx + 1);
+            true
+        } else {
+            false
+        }
     }
 }
 
@@ -370,7 +441,7 @@ impl AppConfig {
     pub fn switch_profile(&mut self, device_id: &str, mode: &ProfileSwitchMode) -> Option<String> {
         let dev = self.devices.get_mut(device_id)?;
         match mode {
-            ProfileSwitchMode::TogglePause => None,
+            ProfileSwitchMode::TogglePause | ProfileSwitchMode::TogglePopup => None,
             ProfileSwitchMode::DirectProfile { name } => {
                 if dev.profiles.contains_key(name) {
                     dev.active_profile = name.clone();
@@ -1108,6 +1179,10 @@ command = "cmd.exe"
             cfg.switch_profile("kb_1", &ProfileSwitchMode::TogglePause),
             None
         );
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::TogglePopup),
+            None
+        );
     }
 
     #[test]
@@ -1327,5 +1402,81 @@ command = "cmd.exe"
         assert_eq!(bak, dir.join("config.toml.bak"));
         assert_eq!(fs::read_to_string(&bak).unwrap(), "invalid = [toml");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sort_and_move_buttons_preserve_ids_and_report_changes() {
+        let mut cfg = sample_config();
+        let dev = cfg.devices.get_mut("kb_1").unwrap();
+        let rect = RectF {
+            x: 0.0,
+            y: 0.0,
+            w: 0.1,
+            h: 0.1,
+        };
+        dev.buttons = vec![
+            ButtonConfig {
+                id: "btn_1".into(),
+                trigger: InputTrigger::Key(crate::input::KeyTrigger {
+                    scancode: 0x47,
+                    extended: false,
+                }),
+                rect,
+            },
+            ButtonConfig {
+                id: "btn_2".into(),
+                trigger: InputTrigger::Key(crate::input::KeyTrigger {
+                    scancode: 0x0E,
+                    extended: false,
+                }),
+                rect,
+            },
+            ButtonConfig {
+                id: "btn_3".into(),
+                trigger: InputTrigger::Key(crate::input::KeyTrigger {
+                    scancode: 0x52,
+                    extended: false,
+                }),
+                rect,
+            },
+        ];
+        let label = |t: &InputTrigger| match t {
+            InputTrigger::Key(k) if k.scancode == 0x47 => "KP_7".into(),
+            InputTrigger::Key(k) if k.scancode == 0x0E => "Back".into(),
+            _ => "KP_0".into(),
+        };
+        assert_eq!(dev.toggle_sort_buttons_by_label(label), Some(true));
+        let ids: Vec<&str> = dev.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["btn_2", "btn_3", "btn_1"]);
+        assert_eq!(dev.toggle_sort_buttons_by_label(label), Some(false));
+        let ids: Vec<&str> = dev.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["btn_1", "btn_3", "btn_2"]);
+        assert_eq!(dev.toggle_sort_buttons_by_label(label), Some(true));
+        let ids: Vec<&str> = dev.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["btn_2", "btn_3", "btn_1"]);
+
+        assert!(!dev.move_button("btn_2", -1));
+        assert!(dev.move_button("btn_1", -1));
+        let ids: Vec<&str> = dev.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["btn_2", "btn_1", "btn_3"]);
+        assert!(dev.move_button("btn_2", 1));
+        let ids: Vec<&str> = dev.buttons.iter().map(|b| b.id.as_str()).collect();
+        assert_eq!(ids, vec!["btn_1", "btn_2", "btn_3"]);
+        assert!(!dev.move_button("btn_3", 1));
+        assert!(!dev.move_button("missing", 1));
+    }
+
+    #[test]
+    fn tray_tooltip_uses_newline_separated_device_lines() {
+        assert_eq!(format_tray_tooltip(false, &[]), "EXIR");
+        assert_eq!(format_tray_tooltip(true, &[]), "EXIR (paused)");
+        assert_eq!(
+            format_tray_tooltip(false, &[("Keyboard", "Default"), ("Mouse", "Gaming")]),
+            "EXIR\nKeyboard: Default\nMouse: Gaming"
+        );
+        assert_eq!(
+            format_tray_tooltip(true, &[("Keyboard", "Default")]),
+            "EXIR (paused)\nKeyboard: Default"
+        );
     }
 }

@@ -73,11 +73,14 @@ mod app {
         COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
-        CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush,
-        InvalidateRect, PtInRect, RedrawWindow, ReleaseDC, SetBkColor, SetBkMode,
-        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_PITCH,
-        FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS,
-        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
+        CreateFontW, CreateSolidBrush, DeleteObject, DrawFocusRect, DrawTextW, FillRect, GetDC,
+        GetDeviceCaps, GetSysColor, GetSysColorBrush, InvalidateRect, PtInRect, RedrawWindow,
+        ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, UpdateWindow,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_HIGHLIGHT,
+        COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DEFAULT_CHARSET, DEFAULT_PITCH,
+        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL,
+        HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE,
+        RDW_INVALIDATE, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::Dialogs::{
@@ -85,24 +88,28 @@ mod app {
         OPENFILENAMEW,
     };
     use windows::Win32::UI::Controls::{
-        InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
+        InitCommonControlsEx, DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES,
+        INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
     };
-    use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, GetKeyState, VK_ESCAPE};
+    use windows::Win32::UI::Input::KeyboardAndMouse::{
+        EnableWindow, GetFocus, GetKeyState, VK_ESCAPE, VK_RETURN,
+    };
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
-        GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsDialogMessageW, IsWindow,
-        LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
-        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-        TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
-        CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
-        CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG,
-        ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
-        LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL, LB_GETTOPINDEX, LB_INSERTSTRING,
-        LB_RESETCONTENT, LB_SETCURSEL, LB_SETTOPINDEX, MB_DEFBUTTON2, MB_ICONINFORMATION,
-        MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE,
-        SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP,
-        WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN,
-        WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
+        GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+        IsDialogMessageW, IsWindow, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
+        RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
+        SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
+        BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING,
+        CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL,
+        ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE,
+        LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR,
+        LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE,
+        MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
+        WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MENUCHAR,
+        WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSW,
         WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
         WS_VSCROLL,
     };
@@ -126,6 +133,7 @@ mod app {
     const ID_BTN_ZOOM_FIT: u16 = 108;
     const ID_BTN_ZOOM_IN: u16 = 109;
     const ID_CHK_CANON_NUMPAD: u16 = 110;
+    const ID_CHK_PAUSE: u16 = 111;
 
     const ID_PROF_LIST: u16 = 201;
     const ID_BTN_PROF_ADD: u16 = 202;
@@ -139,6 +147,9 @@ mod app {
     const ID_BTN_REMOVE_BINDING: u16 = 252;
     const ID_BTN_TOGGLE_VIEW: u16 = 253;
     const ID_BINDING_LIST: u16 = 254;
+    const ID_BTN_BIND_SORT: u16 = 255;
+    const ID_BTN_BIND_UP: u16 = 256;
+    const ID_BTN_BIND_DOWN: u16 = 257;
 
     const ID_EDIT_TRIGGER: u16 = 301;
     const ID_BTN_LEARN: u16 = 302;
@@ -207,6 +218,7 @@ mod app {
         pub on_config_applied: Arc<dyn Fn() + Send + Sync>,
         pub on_config_cleared: Arc<dyn Fn() + Send + Sync>,
         pub on_detect_changed: Arc<dyn Fn(bool) + Send + Sync>,
+        pub on_toggle_pause: Arc<dyn Fn() + Send + Sync>,
         pub on_check_updates: Arc<dyn Fn() + Send + Sync>,
         pub on_start_update_install: Arc<dyn Fn(ReleaseInfo) + Send + Sync>,
         pub on_update_prompt_done: Arc<dyn Fn() + Send + Sync>,
@@ -336,6 +348,7 @@ mod app {
         chk_edit_layout: HWND,
         chk_swallow: HWND,
         chk_canon_numpad: HWND,
+        chk_pause: HWND,
 
         lbl_profiles: HWND,
         prof_list: HWND,
@@ -350,6 +363,10 @@ mod app {
         btn_remove_binding: HWND,
         btn_toggle_view: HWND,
         binding_list: HWND,
+        btn_bind_sort: HWND,
+        btn_bind_up: HWND,
+        btn_bind_down: HWND,
+        lbl_bind_order: HWND,
         canvas: CanvasControl,
 
         lbl_action_hdr: HWND,
@@ -431,6 +448,8 @@ mod app {
         device_ids: Vec<String>,
         profile_names: Vec<String>,
         binding_ids: Vec<String>,
+        binding_triggers: Vec<InputTrigger>,
+        binding_labels: Vec<String>,
         ps_device_ids: Vec<Option<String>>,
         ps_profile_names: Vec<String>,
 
@@ -451,6 +470,8 @@ mod app {
         record_active: bool,
         add_bindings_active: bool,
         add_bindings_count: usize,
+        remove_bindings_active: bool,
+        remove_bindings_count: usize,
         populating: Rc<Cell<bool>>,
     }
 
@@ -465,13 +486,16 @@ mod app {
         }
     }
 
-    fn format_binding_row(btn: &ButtonConfig, action: &Action, held: bool) -> String {
-        let prefix = if held { "[PRESSED] " } else { "" };
+    fn format_binding_row(btn: &ButtonConfig, action: &Action) -> String {
         format!(
-            "{prefix}{}   ->   {}",
+            "{}   ->   {}",
             format_trigger_short(&btn.trigger),
             format_action_short(action)
         )
+    }
+
+    fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+        COLORREF(r as u32 | ((g as u32) << 8) | ((b as u32) << 16))
     }
 
     impl MainState {
@@ -482,7 +506,8 @@ mod app {
                 || (!self.minimized && self.edit_layout)
                 || self.learn_active
                 || self.record_active
-                || self.add_bindings_active;
+                || self.add_bindings_active
+                || self.remove_bindings_active;
             self.bridge
                 .ui_bypass_lr_mouse
                 .store(bypass, Ordering::SeqCst);
@@ -495,6 +520,7 @@ mod app {
             });
             let capture = self.detect_active
                 || self.add_bindings_active
+                || self.remove_bindings_active
                 || (self.visible && !self.minimized && selected_is_mouse);
             self.bridge
                 .ui_capture_events
@@ -523,6 +549,10 @@ mod app {
             };
             show(self.ctrls.canvas.hwnd, self.show_image_view);
             show(self.ctrls.binding_list, !self.show_image_view);
+            show(self.ctrls.btn_bind_sort, !self.show_image_view);
+            show(self.ctrls.btn_bind_up, !self.show_image_view);
+            show(self.ctrls.btn_bind_down, !self.show_image_view);
+            show(self.ctrls.lbl_bind_order, !self.show_image_view);
             unsafe {
                 let toggle_label = if self.show_image_view {
                     w!("List View")
@@ -534,9 +564,32 @@ mod app {
                 let _ = EnableWindow(self.ctrls.btn_zoom_out, self.show_image_view);
                 let _ = EnableWindow(self.ctrls.btn_zoom_fit, self.show_image_view);
                 let _ = EnableWindow(self.ctrls.btn_zoom_in, self.show_image_view);
+            }
+            self.sync_binding_toolbar_state();
+        }
+
+        fn sync_binding_toolbar_state(&self) {
+            let sel_idx = self
+                .selected_button
+                .as_deref()
+                .and_then(|id| self.binding_ids.iter().position(|b| b == id));
+            let can_move = !self.remove_bindings_active;
+            unsafe {
                 let _ = EnableWindow(
                     self.ctrls.btn_remove_binding,
-                    self.selected_button.is_some(),
+                    !self.binding_ids.is_empty() || self.remove_bindings_active,
+                );
+                let _ = EnableWindow(
+                    self.ctrls.btn_bind_sort,
+                    can_move && self.binding_ids.len() >= 2,
+                );
+                let _ = EnableWindow(
+                    self.ctrls.btn_bind_up,
+                    can_move && sel_idx.is_some_and(|i| i > 0),
+                );
+                let _ = EnableWindow(
+                    self.ctrls.btn_bind_down,
+                    can_move && sel_idx.is_some_and(|i| i + 1 < self.binding_ids.len()),
                 );
             }
         }
@@ -558,6 +611,18 @@ mod app {
 
         fn update_status(&self) {
             let paused = self.bridge.paused.load(Ordering::SeqCst);
+            {
+                let _pop = PopulatingGuard::enter(&self.populating);
+                let pause_state = if paused { BST_CHECKED } else { BST_UNCHECKED };
+                unsafe {
+                    let _ = SendMessageW(
+                        self.ctrls.chk_pause,
+                        BM_SETCHECK,
+                        Some(WPARAM(pause_state)),
+                        Some(LPARAM(0)),
+                    );
+                }
+            }
             let txt = if paused {
                 "Status: PAUSED (Ctrl+Alt+Shift+hotkey to resume)".to_string()
             } else if let Some(dev_id) = &self.selected_device {
@@ -610,6 +675,17 @@ mod app {
                     let _ = SetWindowTextW(self.ctrls.btn_add_bindings, w!("Add Bindings"));
                 }
             }
+            if self.remove_bindings_active {
+                self.remove_bindings_active = false;
+                self.remove_bindings_count = 0;
+                if let Ok(mut lt) = self.bridge.learn_target.write() {
+                    *lt = None;
+                }
+                unsafe {
+                    let _ = SetWindowTextW(self.ctrls.btn_remove_binding, w!("Remove Bindings"));
+                }
+            }
+            self.sync_binding_toolbar_state();
             self.sync_bypass_flags();
         }
 
@@ -748,6 +824,17 @@ mod app {
                     Some(LPARAM(0)),
                 );
                 let _ = EnableWindow(self.ctrls.chk_canon_numpad, is_winusb);
+                let pause_state = if self.bridge.paused.load(Ordering::SeqCst) {
+                    BST_CHECKED
+                } else {
+                    BST_UNCHECKED
+                };
+                let _ = SendMessageW(
+                    self.ctrls.chk_pause,
+                    BM_SETCHECK,
+                    Some(WPARAM(pause_state)),
+                    Some(LPARAM(0)),
+                );
                 let _ = SendMessageW(
                     self.ctrls.prof_list,
                     LB_RESETCONTENT,
@@ -820,6 +907,8 @@ mod app {
             actions: &BTreeMap<String, Action>,
         ) {
             self.binding_ids.clear();
+            self.binding_triggers.clear();
+            self.binding_labels.clear();
             unsafe {
                 let _ = SendMessageW(
                     self.ctrls.binding_list,
@@ -829,8 +918,8 @@ mod app {
                 );
                 for btn in buttons {
                     let action = actions.get(&btn.id).unwrap_or(&Action::NoChange);
-                    let held = self.held_triggers.contains(&btn.trigger);
-                    let row_w = wide(&format_binding_row(btn, action, held));
+                    let label = format_binding_row(btn, action);
+                    let row_w = wide(&label);
                     let _ = SendMessageW(
                         self.ctrls.binding_list,
                         LB_ADDSTRING,
@@ -838,20 +927,25 @@ mod app {
                         Some(LPARAM(row_w.as_ptr() as isize)),
                     );
                     self.binding_ids.push(btn.id.clone());
+                    self.binding_triggers.push(btn.trigger);
+                    self.binding_labels.push(label);
                 }
-                if let Some(idx) = self
-                    .selected_button
-                    .as_deref()
-                    .and_then(|id| self.binding_ids.iter().position(|b| b == id))
-                {
-                    let _ = SendMessageW(
-                        self.ctrls.binding_list,
-                        LB_SETCURSEL,
-                        Some(WPARAM(idx)),
-                        Some(LPARAM(0)),
-                    );
+                if !self.remove_bindings_active {
+                    if let Some(idx) = self
+                        .selected_button
+                        .as_deref()
+                        .and_then(|id| self.binding_ids.iter().position(|b| b == id))
+                    {
+                        let _ = SendMessageW(
+                            self.ctrls.binding_list,
+                            LB_SETCURSEL,
+                            Some(WPARAM(idx)),
+                            Some(LPARAM(0)),
+                        );
+                    }
                 }
             }
+            self.sync_binding_toolbar_state();
         }
 
         fn sync_canvas_selection(&self) {
@@ -877,6 +971,18 @@ mod app {
             self.ctrls
                 .canvas
                 .set_data(buttons, actions, self.selected_button.clone());
+        }
+
+        fn deselect_binding_list(&self) {
+            let _pop = PopulatingGuard::enter(&self.populating);
+            unsafe {
+                let _ = SendMessageW(
+                    self.ctrls.binding_list,
+                    LB_SETCURSEL,
+                    Some(WPARAM((-1isize) as usize)),
+                    Some(LPARAM(0)),
+                );
+            }
         }
 
         fn sync_binding_list_selection(&self) {
@@ -920,67 +1026,32 @@ mod app {
             self.populate_binding_list(&buttons, &actions);
         }
 
-        fn update_binding_list_trigger_held(&self, trigger: InputTrigger, held: bool) {
-            let Some(dev_id) = &self.selected_device else {
-                return;
-            };
-            let updates: Vec<(usize, String)> = self
-                .bridge
-                .config
-                .read()
-                .ok()
-                .and_then(|cfg| {
-                    let dev = cfg.devices.get(dev_id)?;
-                    let acts = dev.profiles.get(&dev.active_profile);
-                    let mut out = Vec::new();
-                    for (idx, btn_id) in self.binding_ids.iter().enumerate() {
-                        if let Some(btn) = dev.buttons.iter().find(|b| &b.id == btn_id) {
-                            if btn.trigger == trigger {
-                                let act = acts
-                                    .and_then(|m| m.get(btn_id))
-                                    .unwrap_or(&Action::NoChange);
-                                out.push((idx, format_binding_row(btn, act, held)));
-                            }
-                        }
-                    }
-                    Some(out)
-                })
-                .unwrap_or_default();
-            if updates.is_empty() {
-                return;
-            }
-            let _pop = PopulatingGuard::enter(&self.populating);
+        fn update_binding_list_trigger_held(&self, trigger: InputTrigger) {
             let list = self.ctrls.binding_list;
-            unsafe {
-                let _ = SendMessageW(list, WM_SETREDRAW, Some(WPARAM(0)), Some(LPARAM(0)));
-                let top = SendMessageW(list, LB_GETTOPINDEX, Some(WPARAM(0)), Some(LPARAM(0))).0;
-                let sel = SendMessageW(list, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0;
-                for (idx, text) in updates {
-                    let row_w = wide(&text);
-                    let _ = SendMessageW(list, LB_DELETESTRING, Some(WPARAM(idx)), Some(LPARAM(0)));
-                    let _ = SendMessageW(
+            let mut any = false;
+            for (idx, t) in self.binding_triggers.iter().enumerate() {
+                if *t != trigger {
+                    continue;
+                }
+                unsafe {
+                    let mut rc = RECT::default();
+                    let res = SendMessageW(
                         list,
-                        LB_INSERTSTRING,
+                        LB_GETITEMRECT,
                         Some(WPARAM(idx)),
-                        Some(LPARAM(row_w.as_ptr() as isize)),
-                    );
+                        Some(LPARAM(&mut rc as *mut RECT as isize)),
+                    )
+                    .0;
+                    if res != LB_ERR as isize {
+                        let _ = InvalidateRect(Some(list), Some(&rc), false);
+                        any = true;
+                    }
                 }
-                if sel >= 0 {
-                    let _ = SendMessageW(
-                        list,
-                        LB_SETCURSEL,
-                        Some(WPARAM(sel as usize)),
-                        Some(LPARAM(0)),
-                    );
+            }
+            if any {
+                unsafe {
+                    let _ = UpdateWindow(list);
                 }
-                let _ = SendMessageW(
-                    list,
-                    LB_SETTOPINDEX,
-                    Some(WPARAM(top.max(0) as usize)),
-                    Some(LPARAM(0)),
-                );
-                let _ = SendMessageW(list, WM_SETREDRAW, Some(WPARAM(1)), Some(LPARAM(0)));
-                let _ = InvalidateRect(Some(list), None, false);
             }
         }
 
@@ -1192,6 +1263,7 @@ mod app {
                                     2
                                 }
                                 ProfileSwitchMode::TogglePause => 3,
+                                ProfileSwitchMode::TogglePopup => 4,
                             };
                             let _ = SendMessageW(
                                 self.ctrls.combo_ps_mode,
@@ -1360,7 +1432,7 @@ mod app {
             };
 
             // Top bar
-            let dev_w = (cw - 600).clamp(160, 360);
+            let dev_w = (cw - 640).clamp(160, 360);
             let mut tx = pad;
             mv(self.ctrls.dev_combo, tx, 8, dev_w, 220);
             tx += dev_w + 6;
@@ -1372,7 +1444,9 @@ mod app {
             tx += 90;
             mv(self.ctrls.chk_swallow, tx, 9, 128, 22);
             tx += 134;
-            mv(self.ctrls.chk_canon_numpad, tx, 9, 185, 22);
+            mv(self.ctrls.chk_canon_numpad, tx, 9, 112, 22);
+            tx += 118;
+            mv(self.ctrls.chk_pause, tx, 9, 98, 22);
 
             let body_y = top_h + 4;
             let body_h = (ch - top_h - bot_h - 12).max(160);
@@ -1414,7 +1488,14 @@ mod app {
             let center_y = body_y + 32;
             let center_h = (body_h - 32).max(120);
             mv(self.ctrls.canvas.hwnd, cx, center_y, canvas_w, center_h);
-            mv(self.ctrls.binding_list, cx, center_y, canvas_w, center_h);
+            let bar_y = body_y + 32;
+            mv(self.ctrls.btn_bind_sort, cx, bar_y, 28, 24);
+            mv(self.ctrls.btn_bind_up, cx + 32, bar_y, 28, 24);
+            mv(self.ctrls.btn_bind_down, cx + 64, bar_y, 28, 24);
+            mv(self.ctrls.lbl_bind_order, cx + 98, body_y + 36, 140, 18);
+            let list_y = body_y + 60;
+            let list_h = (body_h - 60).max(120);
+            mv(self.ctrls.binding_list, cx, list_y, canvas_w, list_h);
 
             // Right pane: action editor
             let rx = cx + canvas_w + pad;
@@ -1583,6 +1664,8 @@ mod app {
                                 .unwrap_or_else(|| "Default".into());
                             ProfileSwitchMode::DirectProfile { name }
                         }
+                        3 => ProfileSwitchMode::TogglePause,
+                        4 => ProfileSwitchMode::TogglePopup,
                         _ => ProfileSwitchMode::TogglePause,
                     };
                     Action::ProfileSwitch {
@@ -1655,6 +1738,76 @@ mod app {
             Some(cb)
         }
 
+        fn remove_binding_by_id(&mut self, btn_id: &str) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let dev_id = self.selected_device.clone()?;
+            let removed = if let Ok(mut cfg) = self.bridge.config.write() {
+                let dev = cfg.devices.get_mut(&dev_id)?;
+                let before = dev.buttons.len();
+                dev.buttons.retain(|b| b.id != btn_id);
+                if dev.buttons.len() == before {
+                    return None;
+                }
+                for profile in dev.profiles.values_mut() {
+                    profile.remove(btn_id);
+                }
+                true
+            } else {
+                false
+            };
+            if !removed {
+                return None;
+            }
+            self.remove_bindings_count += 1;
+            let cb = Arc::clone(&self.bridge.on_config_applied);
+            self.bridge.config_saver.request_save();
+            self.refresh_device_view();
+            self.deselect_binding_list();
+            self.set_hint(&format!(
+                "Removed binding ({} removed).",
+                self.remove_bindings_count
+            ));
+            Some(cb)
+        }
+
+        fn remove_bindings_matching_trigger(
+            &mut self,
+            dev_id: &str,
+            trigger: InputTrigger,
+        ) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let removed = if let Ok(mut cfg) = self.bridge.config.write() {
+                let dev = cfg.devices.get_mut(dev_id)?;
+                let ids: Vec<String> = dev
+                    .buttons
+                    .iter()
+                    .filter(|b| b.trigger == trigger)
+                    .map(|b| b.id.clone())
+                    .collect();
+                if ids.is_empty() {
+                    return None;
+                }
+                dev.buttons.retain(|b| !ids.iter().any(|id| id == &b.id));
+                for profile in dev.profiles.values_mut() {
+                    for id in &ids {
+                        profile.remove(id);
+                    }
+                }
+                ids.len()
+            } else {
+                return None;
+            };
+            self.remove_bindings_count += removed;
+            let cb = Arc::clone(&self.bridge.on_config_applied);
+            self.bridge.config_saver.request_save();
+            self.refresh_device_view();
+            self.deselect_binding_list();
+            self.set_hint(&format!(
+                "Removed {} ({} removed).",
+                format_trigger_short(&trigger),
+                self.remove_bindings_count
+            ));
+            Some(cb)
+        }
+
         fn add_binding_trigger(
             &mut self,
             dev_id: &str,
@@ -1706,16 +1859,17 @@ mod app {
         fn handle_canvas_event(&mut self, ev: CanvasEvent) -> Option<Arc<dyn Fn() + Send + Sync>> {
             match ev {
                 CanvasEvent::Selected(sel) => {
+                    if self.remove_bindings_active {
+                        if let Some(btn_id) = sel {
+                            return self.remove_binding_by_id(&btn_id);
+                        }
+                        return None;
+                    }
                     self.stop_modes();
                     self.selected_button = sel;
                     self.sync_binding_list_selection();
                     self.load_editor_from_selected();
-                    unsafe {
-                        let _ = EnableWindow(
-                            self.ctrls.btn_remove_binding,
-                            self.selected_button.is_some(),
-                        );
-                    }
+                    self.sync_binding_toolbar_state();
                     None
                 }
                 CanvasEvent::RectChanged { id, rect } => {
@@ -1871,7 +2025,7 @@ mod app {
     }
 
     fn process_ui_events_dispatch(state: &Rc<RefCell<MainState>>) {
-        let (pending_learn, pending_add, deferred_applies, pending_updates) = {
+        let (pending_learn, pending_add, deferred_applies, pending_updates, held_list_updates) = {
             let mut st = state.borrow_mut();
             let mut events = Vec::new();
             while let Ok(ev) = st.event_rx.try_recv() {
@@ -1879,6 +2033,7 @@ mod app {
             }
             let mut captured = None;
             let mut captured_add = None;
+            let mut held_list_updates: Vec<InputTrigger> = Vec::new();
             let mut deferred_applies: Vec<Arc<dyn Fn() + Send + Sync>> = Vec::new();
             for ev in events {
                 match ev {
@@ -1957,7 +2112,7 @@ mod app {
                         if st.visible && !st.minimized {
                             st.ctrls.canvas.set_trigger_held(trigger, is_down);
                             if held_changed {
-                                st.update_binding_list_trigger_held(trigger, is_down);
+                                held_list_updates.push(trigger);
                             }
                         }
 
@@ -2015,6 +2170,34 @@ mod app {
                             } else if let Some(cb) = st.add_binding_trigger(&dev_id, trigger) {
                                 deferred_applies.push(cb);
                             }
+                        } else if st.remove_bindings_active && st.dialog_depth == 0 && is_down {
+                            if matches!(trigger, InputTrigger::Mouse(MouseTrigger::Left)) {
+                                unsafe {
+                                    let mut pt = POINT::default();
+                                    let mut rc = RECT::default();
+                                    let active_view = if st.show_image_view {
+                                        st.ctrls.canvas.hwnd
+                                    } else {
+                                        st.ctrls.binding_list
+                                    };
+                                    if GetCursorPos(&mut pt).is_ok()
+                                        && ((GetWindowRect(st.ctrls.btn_remove_binding, &mut rc)
+                                            .is_ok()
+                                            && PtInRect(&rc, pt).as_bool())
+                                            || (GetWindowRect(active_view, &mut rc).is_ok()
+                                                && PtInRect(&rc, pt).as_bool()))
+                                    {
+                                        continue;
+                                    }
+                                }
+                            }
+                            let Some(dev_id) = st.selected_device.clone() else {
+                                continue;
+                            };
+                            if let Some(cb) = st.remove_bindings_matching_trigger(&dev_id, trigger)
+                            {
+                                deferred_applies.push(cb);
+                            }
                         }
                     }
                 }
@@ -2024,8 +2207,21 @@ mod app {
             } else {
                 Vec::new()
             };
-            (captured, captured_add, deferred_applies, updates)
+            (
+                captured,
+                captured_add,
+                deferred_applies,
+                updates,
+                held_list_updates,
+            )
         };
+
+        if !held_list_updates.is_empty() {
+            let st = state.borrow();
+            for trigger in held_list_updates {
+                st.update_binding_list_trigger_held(trigger);
+            }
+        }
 
         for cb in deferred_applies {
             (cb)();
@@ -2326,6 +2522,7 @@ mod app {
             on_config_applied: Arc::clone(&b.on_config_applied),
             on_config_cleared: Arc::clone(&b.on_config_cleared),
             on_detect_changed: Arc::clone(&b.on_detect_changed),
+            on_toggle_pause: Arc::clone(&b.on_toggle_pause),
             on_check_updates: Arc::clone(&b.on_check_updates),
             on_start_update_install: Arc::clone(&b.on_start_update_install),
             on_update_prompt_done: Arc::clone(&b.on_update_prompt_done),
@@ -2909,17 +3106,14 @@ mod app {
                     };
                     if idx >= 0 {
                         if let Some(btn_id) = st.binding_ids.get(idx as usize).cloned() {
-                            if st.selected_button.as_deref() != Some(btn_id.as_str()) {
+                            if st.remove_bindings_active {
+                                deferred_apply = st.remove_binding_by_id(&btn_id);
+                            } else if st.selected_button.as_deref() != Some(btn_id.as_str()) {
                                 st.stop_modes();
                                 st.selected_button = Some(btn_id);
                                 st.sync_canvas_selection();
                                 st.load_editor_from_selected();
-                                unsafe {
-                                    let _ = EnableWindow(
-                                        st.ctrls.btn_remove_binding,
-                                        st.selected_button.is_some(),
-                                    );
-                                }
+                                st.sync_binding_toolbar_state();
                             }
                         }
                     }
@@ -2948,8 +3142,35 @@ mod app {
                     }
                 }
                 (ID_BTN_REMOVE_BINDING, c) if c == BN_CLICKED as u16 => {
-                    st.stop_modes();
-                    deferred_apply = st.delete_selected_button();
+                    if st.remove_bindings_active {
+                        let count = st.remove_bindings_count;
+                        st.stop_modes();
+                        st.set_hint(&format!("Finished removing ({count} removed)."));
+                    } else if st.selected_device.is_some() {
+                        st.stop_modes();
+                        st.remove_bindings_active = true;
+                        st.remove_bindings_count = 0;
+                        if let Ok(mut lt) = st.bridge.learn_target.write() {
+                            *lt = st.build_learn_target();
+                        }
+                        unsafe {
+                            let _ =
+                                SetWindowTextW(st.ctrls.btn_remove_binding, w!("Finish Removing"));
+                            let _ = SendMessageW(
+                                st.ctrls.binding_list,
+                                LB_SETCURSEL,
+                                Some(WPARAM((-1isize) as usize)),
+                                Some(LPARAM(0)),
+                            );
+                        }
+                        st.sync_binding_toolbar_state();
+                        st.sync_bypass_flags();
+                        st.set_hint(
+                            "Press keys/buttons on this device (or click in list) to remove them. Click Finish Removing (or Esc) when done.",
+                        );
+                    } else {
+                        st.set_hint("Detect or select a device first.");
+                    }
                 }
                 (ID_BTN_TOGGLE_VIEW, c) if c == BN_CLICKED as u16 => {
                     st.show_image_view = !st.show_image_view;
@@ -3052,6 +3273,9 @@ mod app {
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
+                (ID_CHK_PAUSE, c) if c == BN_CLICKED as u16 => {
+                    deferred_apply = Some(Arc::clone(&st.bridge.on_toggle_pause));
+                }
                 (ID_CHK_CANON_NUMPAD, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
                         let on = unsafe {
@@ -3092,6 +3316,64 @@ mod app {
                         st.bridge.config_saver.request_save();
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
+                    }
+                }
+                (ID_BTN_BIND_SORT, c) if c == BN_CLICKED as u16 => {
+                    if let Some(dev_id) = st.selected_device.clone() {
+                        let sorted_asc = if let Ok(mut cfg) = st.bridge.config.write() {
+                            cfg.devices.get_mut(&dev_id).and_then(|dev| {
+                                dev.toggle_sort_buttons_by_label(format_trigger_short)
+                            })
+                        } else {
+                            None
+                        };
+                        if let Some(asc) = sorted_asc {
+                            st.bridge.config_saver.request_save();
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
+                            st.refresh_device_view();
+                            let msg = if asc {
+                                "Sorted bindings A-Z."
+                            } else {
+                                "Sorted bindings Z-A."
+                            };
+                            st.set_hint(msg);
+                        }
+                    }
+                }
+                (ID_BTN_BIND_UP, c) if c == BN_CLICKED as u16 => {
+                    if let (Some(dev_id), Some(btn_id)) =
+                        (st.selected_device.clone(), st.selected_button.clone())
+                    {
+                        let changed = if let Ok(mut cfg) = st.bridge.config.write() {
+                            cfg.devices
+                                .get_mut(&dev_id)
+                                .is_some_and(|dev| dev.move_button(&btn_id, -1))
+                        } else {
+                            false
+                        };
+                        if changed {
+                            st.bridge.config_saver.request_save();
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
+                            st.refresh_device_view();
+                        }
+                    }
+                }
+                (ID_BTN_BIND_DOWN, c) if c == BN_CLICKED as u16 => {
+                    if let (Some(dev_id), Some(btn_id)) =
+                        (st.selected_device.clone(), st.selected_button.clone())
+                    {
+                        let changed = if let Ok(mut cfg) = st.bridge.config.write() {
+                            cfg.devices
+                                .get_mut(&dev_id)
+                                .is_some_and(|dev| dev.move_button(&btn_id, 1))
+                        } else {
+                            false
+                        };
+                        if changed {
+                            st.bridge.config_saver.request_save();
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_PROF_UP, c) if c == BN_CLICKED as u16 => {
@@ -3211,7 +3493,7 @@ mod app {
         hwnd
     }
 
-    unsafe fn create_ui_font() -> HFONT {
+    unsafe fn create_font(face: PCWSTR, points: i32) -> HFONT {
         let hdc = GetDC(None);
         let dpi_y = if !hdc.is_invalid() {
             let d = GetDeviceCaps(Some(hdc), LOGPIXELSY);
@@ -3220,7 +3502,7 @@ mod app {
         } else {
             96
         };
-        let h = -((9 * dpi_y) / 72);
+        let h = -((points * dpi_y) / 72);
         CreateFontW(
             h,
             0,
@@ -3235,8 +3517,26 @@ mod app {
             CLIP_DEFAULT_PRECIS,
             CLEARTYPE_QUALITY,
             (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
-            w!("Segoe UI"),
+            face,
         )
+    }
+
+    unsafe fn create_ui_font() -> HFONT {
+        create_font(w!("Segoe UI"), 9)
+    }
+
+    unsafe fn create_icon_font() -> HFONT {
+        create_font(w!("Segoe MDL2 Assets"), 10)
+    }
+
+    fn is_button_class(hwnd: HWND) -> bool {
+        let mut buf = [0u16; 64];
+        let n = unsafe { GetClassNameW(hwnd, &mut buf) };
+        if n <= 0 {
+            return false;
+        }
+        let name = String::from_utf16_lossy(&buf[..n as usize]);
+        name.eq_ignore_ascii_case("Button")
     }
 
     unsafe extern "system" fn main_wndproc(
@@ -3318,6 +3618,71 @@ mod app {
                     }
                     handle_command_dispatch(&data.state, id, code);
                     return LRESULT(0);
+                }
+                WM_MENUCHAR => {
+                    return LRESULT((MNC_CLOSE as isize) << 16);
+                }
+                WM_DRAWITEM => {
+                    let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                    if dis.CtlID == ID_BINDING_LIST as u32 && dis.itemID != u32::MAX {
+                        let Ok(st) = data.state.try_borrow() else {
+                            let _ = InvalidateRect(Some(dis.hwndItem), Some(&dis.rcItem), false);
+                            return LRESULT(1);
+                        };
+                        let idx = dis.itemID as usize;
+                        let held = st
+                            .binding_triggers
+                            .get(idx)
+                            .is_some_and(|t| st.held_triggers.contains(t));
+                        let selected = (dis.itemState.0 & ODS_SELECTED.0) != 0;
+                        let (bg, fg) = if held && selected {
+                            (rgb(30, 145, 70), rgb(255, 255, 255))
+                        } else if held {
+                            (rgb(185, 240, 195), rgb(10, 60, 25))
+                        } else if selected {
+                            (
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHT)),
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+                            )
+                        } else {
+                            (
+                                COLORREF(GetSysColor(COLOR_WINDOW)),
+                                COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
+                            )
+                        };
+                        let label = st.binding_labels.get(idx).cloned().unwrap_or_default();
+                        let hdc = dis.hDC;
+                        unsafe {
+                            let brush = CreateSolidBrush(bg);
+                            let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+                            let _ = FillRect(hdc, &dis.rcItem, brush);
+                            let _ = SelectObject(hdc, old_brush);
+                            let _ = DeleteObject(HGDIOBJ(brush.0));
+                            let _ = SetBkMode(hdc, TRANSPARENT);
+                            let old_text = SetTextColor(hdc, fg);
+                            let old_font = SelectObject(hdc, HGDIOBJ(st.font.0));
+                            let mut text: Vec<u16> = label.encode_utf16().collect();
+                            let mut rc = dis.rcItem;
+                            rc.left += 4;
+                            rc.right -= 4;
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut text,
+                                &mut rc,
+                                DT_LEFT
+                                    | DT_VCENTER
+                                    | DT_SINGLELINE
+                                    | DT_NOPREFIX
+                                    | DT_END_ELLIPSIS,
+                            );
+                            let _ = SelectObject(hdc, old_font);
+                            let _ = SetTextColor(hdc, old_text);
+                            if (dis.itemState.0 & ODS_FOCUS.0) != 0 {
+                                let _ = DrawFocusRect(hdc, &dis.rcItem);
+                            }
+                        }
+                        return LRESULT(1);
+                    }
                 }
                 WM_MOUSEWHEEL => {
                     let keys = (wparam.0 & 0xFFFF) as u32;
@@ -3445,6 +3810,7 @@ mod app {
             );
 
             let font = create_ui_font();
+            let icon_font = create_icon_font();
             let state_slot: Rc<RefCell<Option<Rc<RefCell<MainState>>>>> =
                 Rc::new(RefCell::new(None));
             let slot_cb = Rc::clone(&state_slot);
@@ -3464,6 +3830,7 @@ mod app {
                 Ok(c) => c,
                 Err(e) => {
                     let _ = DeleteObject(HGDIOBJ(font.0));
+                    let _ = DeleteObject(HGDIOBJ(icon_font.0));
                     let _ = DestroyWindow(hwnd);
                     let _ = ready.send(Err(e));
                     return;
@@ -3477,6 +3844,10 @@ mod app {
             let edit_ro = WINDOW_STYLE((ES_AUTOHSCROLL | ES_READONLY) as u32);
             let lb =
                 WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32) | WS_VSCROLL | WS_TABSTOP;
+            let lb_binding = WINDOW_STYLE(
+                (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
+            ) | WS_VSCROLL
+                | WS_TABSTOP;
             let brd = WS_EX_CLIENTEDGE;
             let none = WINDOW_EX_STYLE(0);
 
@@ -3567,10 +3938,20 @@ mod app {
                     hwnd,
                     font,
                     "BUTTON",
-                    "Ignore NumLock (Numpad)",
+                    "Ignore NumLock",
                     chk,
                     none,
                     ID_CHK_CANON_NUMPAD,
+                ),
+                chk_pause: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Pause Remap",
+                    chk,
+                    none,
+                    ID_CHK_PAUSE,
                 ),
 
                 lbl_profiles: make_ctrl(
@@ -3660,7 +4041,7 @@ mod app {
                     hwnd,
                     font,
                     "BUTTON",
-                    "Remove Binding",
+                    "Remove Bindings",
                     push,
                     none,
                     ID_BTN_REMOVE_BINDING,
@@ -3675,7 +4056,56 @@ mod app {
                     none,
                     ID_BTN_TOGGLE_VIEW,
                 ),
-                binding_list: make_ctrl(hinst, hwnd, font, "LISTBOX", "", lb, brd, ID_BINDING_LIST),
+                binding_list: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "LISTBOX",
+                    "",
+                    lb_binding,
+                    brd,
+                    ID_BINDING_LIST,
+                ),
+                btn_bind_sort: make_ctrl(
+                    hinst,
+                    hwnd,
+                    icon_font,
+                    "BUTTON",
+                    "\u{E8CB}",
+                    push,
+                    none,
+                    ID_BTN_BIND_SORT,
+                ),
+                btn_bind_up: make_ctrl(
+                    hinst,
+                    hwnd,
+                    icon_font,
+                    "BUTTON",
+                    "\u{E74A}",
+                    push,
+                    none,
+                    ID_BTN_BIND_UP,
+                ),
+                btn_bind_down: make_ctrl(
+                    hinst,
+                    hwnd,
+                    icon_font,
+                    "BUTTON",
+                    "\u{E74B}",
+                    push,
+                    none,
+                    ID_BTN_BIND_DOWN,
+                ),
+                lbl_bind_order: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Sort A-Z/Z-A / Move",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
                 canvas,
 
                 lbl_action_hdr: make_ctrl(
@@ -3970,6 +4400,24 @@ mod app {
                 ),
             };
 
+            let dpi_y = {
+                let hdc = GetDC(None);
+                if !hdc.is_invalid() {
+                    let d = GetDeviceCaps(Some(hdc), LOGPIXELSY);
+                    let _ = ReleaseDC(None, hdc);
+                    d.max(96)
+                } else {
+                    96
+                }
+            };
+            let item_h = ((20 * dpi_y) / 96).max(20) as isize;
+            let _ = SendMessageW(
+                ctrls.binding_list,
+                LB_SETITEMHEIGHT,
+                Some(WPARAM(0)),
+                Some(LPARAM(item_h)),
+            );
+
             let vk_choices = build_vk_choices();
             for label in ["NoChange", "Key / Chord", "ProfileSwitch", "ShellCommand"] {
                 let lw = wide(label);
@@ -3989,7 +4437,13 @@ mod app {
                     Some(LPARAM(lw.as_ptr() as isize)),
                 );
             }
-            for label in ["NextProfile", "PrevProfile", "DirectProfile", "TogglePause"] {
+            for label in [
+                "NextProfile",
+                "PrevProfile",
+                "DirectProfile",
+                "TogglePause",
+                "TogglePopup",
+            ] {
                 let lw = wide(label);
                 let _ = SendMessageW(
                     ctrls.combo_ps_mode,
@@ -4024,6 +4478,8 @@ mod app {
                 device_ids: Vec::new(),
                 profile_names: Vec::new(),
                 binding_ids: Vec::new(),
+                binding_triggers: Vec::new(),
+                binding_labels: Vec::new(),
                 ps_device_ids: Vec::new(),
                 ps_profile_names: Vec::new(),
                 selected_device: None,
@@ -4042,6 +4498,8 @@ mod app {
                 record_active: false,
                 add_bindings_active: false,
                 add_bindings_count: 0,
+                remove_bindings_active: false,
+                remove_bindings_count: 0,
                 populating: Rc::clone(&populating),
             }));
             *state_slot.borrow_mut() = Some(Rc::clone(&state));
@@ -4070,8 +4528,22 @@ mod app {
             }
             let _ = ready.send(Ok(hwnd.0 as isize));
 
+            let is_editable_edit = |h: HWND| {
+                let st = state.borrow();
+                h == st.ctrls.edit_shell_cmd
+                    || h == st.ctrls.edit_shell_args
+                    || h == st.ctrls.edit_shell_dir
+            };
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                if msg.message == WM_SYSCHAR {
+                    continue;
+                }
+                if msg.message == WM_CHAR
+                    && (!is_editable_edit(msg.hwnd) || msg.wParam.0 == 0x0D || msg.wParam.0 == 0x1B)
+                {
+                    continue;
+                }
                 if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                     let vk = msg.wParam.0 as u16;
                     let consumed = {
@@ -4088,12 +4560,41 @@ mod app {
                             st.stop_modes();
                             st.set_hint(&format!("Finished adding ({count} added)."));
                             true
+                        } else if st.remove_bindings_active && vk == VK_ESCAPE.0 {
+                            let count = st.remove_bindings_count;
+                            st.stop_modes();
+                            st.set_hint(&format!("Finished removing ({count} removed)."));
+                            true
                         } else {
                             false
                         }
                     };
                     if consumed {
                         continue;
+                    }
+                }
+                if msg.message == WM_KEYDOWN {
+                    let vk = msg.wParam.0 as u16;
+                    if vk == VK_ESCAPE.0 {
+                        continue;
+                    }
+                    if vk == VK_RETURN.0 {
+                        let focus = GetFocus();
+                        let swallow = {
+                            let st = state.borrow();
+                            let c = &st.ctrls;
+                            !is_button_class(focus)
+                                || focus == c.binding_list
+                                || focus == c.prof_list
+                                || focus == c.edit_trigger
+                                || focus == c.edit_shell_cmd
+                                || focus == c.edit_shell_args
+                                || focus == c.edit_shell_dir
+                                || focus == hwnd
+                        };
+                        if swallow {
+                            continue;
+                        }
                     }
                 }
                 if !IsDialogMessageW(hwnd, &msg).as_bool() {
@@ -4103,8 +4604,9 @@ mod app {
             }
 
             *state_slot.borrow_mut() = None;
-            let _ = DeleteObject(HGDIOBJ(font.0));
             drop(state);
+            let _ = DeleteObject(HGDIOBJ(font.0));
+            let _ = DeleteObject(HGDIOBJ(icon_font.0));
         }
     }
 

@@ -18,7 +18,7 @@
 ## Local execution & safety controls
 
 - **`ShellCommand` actions** execute arbitrary local commands configured in `config.toml`. `.ps1` targets are invoked via `powershell.exe -NoProfile -ExecutionPolicy Bypass -File` (`src/worker.rs`). Treat `config.toml` as trusted local configuration; do not load untrusted config files without inspecting `ShellCommand` entries first.
-- **Lockout protection:** Binding `Left` or `Right` mouse click requires explicit confirmation and is automatically bypassed while the `EXIR` UI or its dialogs are active. Pressing `Ctrl+Alt+Shift+F12` (the default emergency pause hotkey; the final key is configurable in **Settings**) pauses all remapping and releases held keys.
+- **Lockout protection:** Binding `Left` or `Right` mouse click requires explicit confirmation and is automatically bypassed while the `EXIR` UI, its dialogs, or the tray quick popup are active. Pressing `Ctrl+Alt+Shift+F12` (the default emergency pause hotkey; the final key is configurable in **Settings**) pauses all remapping and releases held keys.
 
 ## Reporting a vulnerability
 

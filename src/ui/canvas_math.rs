@@ -449,6 +449,7 @@ pub fn format_action_short(action: &Action) -> String {
                 }
             }
             ProfileSwitchMode::TogglePause => "Pause".into(),
+            ProfileSwitchMode::TogglePopup => "Popup".into(),
         },
         Action::ShellCommand { command, .. } => short_command_name(command),
     }
@@ -685,6 +686,13 @@ mod tests {
                 target_device: None,
             }),
             "Gaming"
+        );
+        assert_eq!(
+            format_action_short(&Action::ProfileSwitch {
+                mode: ProfileSwitchMode::TogglePopup,
+                target_device: None,
+            }),
+            "Popup"
         );
         assert_eq!(
             format_action_short(&Action::ShellCommand {

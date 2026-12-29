@@ -26,7 +26,8 @@ Put `exir.exe` in its own folder (such as `D:\Tools\EXIR\`) and launch it.
 2. **Add bindings (no image required):**
    - Devices without an image open directly in **List View**.
    - Click **Add Bindings** (changes to **Finish Adding**), then press every physical key or mouse button on that device that you want to remap—each unique trigger is appended to the list immediately and auto-placed on a grid for **Image View** later. Click **Finish Adding** (or press `Esc`) when done.
-   - Click **Remove Binding** (or press `Delete` in **Image View** while **Edit Layout** is active) to remove the selected binding.
+   - Click **Remove Bindings** (changes to **Finish Removing**), then press physical keys/buttons on that device or click entries in the list/canvas to remove multiple bindings at once. Click **Finish Removing** (or press `Esc`) when done. You can also press `Delete` in **Image View** while **Edit Layout** is active to remove the selected binding.
+   - In **List View**, use the toolbar icons right above the list to toggle sorting bindings between A-Z and Z-A, or move the selected binding up and down. Pressed bindings highlight green in-place without shifting the text.
 3. **Optional device photo (`Image View`):**
    - Click **Load Image** to attach a PNG, BMP, or JPG photo (copied into `assets/`) and switch to **Image View**—or click **Image View / List View** at any time to toggle between the two views.
    - In **Image View**, use `-`, `Fit`, `+`, `Ctrl + Wheel`, or trackpad pinch to zoom, and click **Edit Layout** (changes to **Done Editing**) to drag/resize transparent button outlines over your photo or draw new boxes.
@@ -34,11 +35,12 @@ Put `exir.exe` in its own folder (such as `D:\Tools\EXIR\`) and launch it.
 5. **Choose an action:**
    - `NoChange`: pass through the original key/button.
    - `Key / Chord`: click **Record** (`Esc` cancels) or pick from the **Key** dropdown (includes `F13`-`F24`), and optionally check `Ctrl`, `Shift`, `Alt`, or `Win`.
-   - `ProfileSwitch`: `NextProfile`, `PrevProfile`, and `DirectProfile` target the same device by default (or another configured device). `TogglePause` toggles global remapping pause/resume.
+   - `ProfileSwitch`: `NextProfile`, `PrevProfile`, and `DirectProfile` target the same device by default (or another configured device). `TogglePause` toggles global remapping pause/resume. `TogglePopup` opens or hides the tray quick popup and still works while remapping is paused.
    - `ShellCommand`: run a local executable, `.ps1` PowerShell script, batch file, or document asynchronously without blocking input. Optional fields set `Args`, `Working Dir`, and `Hide window` (enabled by default), and URLs or `ms-settings:` targets are opened through the shell.
 6. Click **Save Button** to save and apply the action immediately. Clicking **Apply** re-saves and re-applies the current UI state.
 7. **Profiles:** Manage independent profiles per device in the left pane (`Add`, `Copy`, `Rename`, `Remove`, `Up`, `Down`). Renaming a profile automatically updates any `DirectProfile` buttons targeting it.
-8. **Close:** Hides the window to the system tray. To quit completely, right-click the tray icon and click **Exit**.
+8. **Tray popup:** Left-click the tray icon to toggle the quick popup; double-click it to open the main window, and right-click it for the context menu. The popup shows **Active** / **PAUSED** with a **Pause** / **Resume** button, each device's **Connected** / **Disconnected** state and profile dropdown, and an **Open Window** button. Press `Esc` or click outside the popup to dismiss it.
+9. **Close:** Hides the window to the system tray. To quit completely, right-click the tray icon and click **Exit**.
 
 Tip: To give every numpad key its own unique shortcut assignable in OBS, Discord, or games without colliding with normal typing, map keys to `F13`-`F24` (or `Ctrl/Shift/Alt + F13..F24`).
 
@@ -46,9 +48,9 @@ Tip: To give every numpad key its own unique shortcut assignable in OBS, Discord
 
 Some external USB numpads change the HID usages they transmit when their internal `NumLock` state is toggled off (for example, sending `Insert`/`End`/`Down` navigation keys or modifier combos instead of keypad usages). Two per-device normalization options handle this before **Learn**, live highlighting, and remapping:
 
-1. **Ignore NumLock (Numpad) (`canonicalize_numpad`):**
-   - Select your `WinUSB` keyboard in the UI and check **Ignore NumLock (Numpad)**, which saves and applies immediately. If you set `canonicalize_numpad = true` under `[devices.<id>]` in `config.toml` manually, reload via **Tray -> Reload Config** (or edit while `EXIR` is closed). Do not click **Apply** after a manual edit, because **Apply** saves the in-memory UI state and overwrites on-disk manual edits.
-   - Any unmodified (HID modifier byte `0x00`, regardless of Windows `NumLock` state) standard USB HID navigation usage (`Insert`, `End`, `Down`, `PgDn`, `Left`, `Right`, `Home`, `Up`, `PgUp`, `Delete`) is normalized to its matching keypad usage (`KP_0`–`KP_4`, `KP_6`–`KP_9`, `KP_Dot`), so accidental `NumLock` presses do not change your bindings. `KP_5` has no standard navigation equivalent. Enabling this on a full-size or TKL `WinUSB` keyboard also remaps its dedicated Arrow, Insert, Delete, Home, End, PgUp, and PgDn keys when no modifiers are held.
+1. **Ignore NumLock (`canonicalize_numpad`):**
+   - Select your `WinUSB` keyboard in the UI and check **Ignore NumLock**, which saves and applies immediately. If you set `canonicalize_numpad = true` under `[devices.<id>]` in `config.toml` manually, reload via **Tray -> Reload Config** (or edit while `EXIR` is closed). Do not click **Apply** after a manual edit, because **Apply** saves the in-memory UI state and overwrites on-disk manual edits.
+   - Any unmodified (HID modifier byte `0x00`, regardless of Windows `NumLock` state) standard USB HID navigation usage (`Insert`, `End`, `Down`, `PgDn`, `Left`, `Right`, `Home`, `Up`, `PgUp`, `Delete`) is normalized to its matching keypad usage (`KP_0`–`KP_4`, `KP_6`–`KP_9`, `KP_Dot`), and `LGui + Arrow` corner-key combinations (`LWin+Right/Down/Left/Up` -> `KP_1/KP_3/KP_7/KP_9`) emitted by some wireless numpads when `NumLock` is off are also normalized while stripping `LWin`. `KP_5` has no standard navigation equivalent. Enabling this on a full-size or TKL `WinUSB` keyboard also remaps its dedicated Arrow, Insert, Delete, Home, End, PgUp, and PgDn keys when no modifiers are held.
 2. **Custom HID Aliases (`hid_aliases` in `config.toml`):**
    - For keyboards whose firmware sends non-standard modifier+key combinations (for example, `LGui + Arrow` on corner keys when `NumLock` is off), add `[[devices.<id>.hid_aliases]]` entries under that device in `config.toml`. The UI assigns device IDs like `kb_<vid>_<pid>` in lowercase (for example `kb_046d_c31c`, with `_2`, `_3` suffixes on collision), found under `[devices.<id>]` in `config.toml`.
    - Launch with `--console --debug-input` to inspect raw reports. 8-byte boot reports log as `raw=[mod 00 key ...]` and 9-byte reports with a leading Report ID log as `raw=[id mod 00 key ...]` (where `buf[2] == 0`), for example `[1234] WINUSB VID:PID=046D:C31C raw=[08 00 4F 00 00 00 00 00]`.
@@ -71,8 +73,8 @@ to_usage = 0x5B  # KP_3
 
 ## Emergency Pause & Safety Nets
 
-- **Emergency pause hotkey:** Press `Ctrl + Alt + Shift + F12` from any standard Windows keyboard (for example your primary keyboard, not a `WinUSB`-isolated keyboard) to pause or resume remapping immediately and release all held keys. **Settings** lets you change the final key in `Ctrl + Alt + Shift + <key>`.
-- **Primary mouse button safety:** Binding `Left` or `Right` mouse click prompts for confirmation and is automatically bypassed whenever the `EXIR` window or its dialogs are active.
+- **Emergency pause hotkey & checkbox:** Check **Pause Remap** in the main window top bar, use the tray menu, or press `Ctrl + Alt + Shift + F12` from any standard Windows keyboard (for example your primary keyboard, not a `WinUSB`-isolated keyboard) to pause or resume remapping immediately and release all held keys. **Settings** lets you change the final key in `Ctrl + Alt + Shift + <key>`.
+- **Primary mouse button safety:** Binding `Left` or `Right` mouse click prompts for confirmation and is automatically bypassed whenever the `EXIR` window, its dialogs, or the tray popup are open and active.
 
 ## Data Storage & Settings
 
