@@ -52,7 +52,7 @@ fn platform_appdata_dir() -> PathBuf {
     }
 }
 
-fn probe_dir_writable(dir: &Path) -> bool {
+pub(crate) fn probe_dir_writable(dir: &Path) -> bool {
     let seq = TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed);
     let probe = dir.join(format!(
         ".{APP_NAME}-probe.{}.{seq}.tmp",
@@ -174,8 +174,6 @@ pub struct RectF {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ButtonConfig {
     pub id: String,
-    #[serde(default)]
-    pub label: Option<String>,
     pub trigger: InputTrigger,
     pub rect: RectF,
 }
@@ -249,6 +247,21 @@ impl AppConfig {
         vid: Option<&str>,
         pid: Option<&str>,
     ) -> Option<(String, bool)> {
+        self.find_device_id_with_presence(kind, interface_path, vid, pid, |_| false)
+    }
+
+    // Skips VID+PID fallback when the configured interface_path is still connected
+    pub fn find_device_id_with_presence<F>(
+        &self,
+        kind: ConfigDeviceKind,
+        interface_path: &str,
+        vid: Option<&str>,
+        pid: Option<&str>,
+        is_path_connected: F,
+    ) -> Option<(String, bool)>
+    where
+        F: Fn(&str) -> bool,
+    {
         if let Some((id, _)) = self
             .devices
             .iter()
@@ -267,8 +280,60 @@ impl AppConfig {
                     && d.pid
                         .as_deref()
                         .is_some_and(|p| p.eq_ignore_ascii_case(pid))
+                    && !is_path_connected(&d.interface_path)
             })
             .map(|(id, _)| (id.clone(), true))
+    }
+
+    // Renames a profile and updates DirectProfile references targeting that device
+    pub fn rename_profile(&mut self, device_id: &str, old_name: &str, new_name: &str) -> bool {
+        if old_name == new_name {
+            return false;
+        }
+        let renamed = if let Some(dev) = self.devices.get_mut(device_id) {
+            if dev.profiles.contains_key(new_name) {
+                return false;
+            }
+            if let Some(data) = dev.profiles.remove(old_name) {
+                dev.profiles.insert(new_name.to_string(), data);
+                for slot in &mut dev.profile_order {
+                    if slot == old_name {
+                        *slot = new_name.to_string();
+                    }
+                }
+                if dev.active_profile == old_name {
+                    dev.active_profile = new_name.to_string();
+                }
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if !renamed {
+            return false;
+        }
+        for (src_id, dev) in &mut self.devices {
+            for profile in dev.profiles.values_mut() {
+                for action in profile.values_mut() {
+                    if let Action::ProfileSwitch {
+                        mode: ProfileSwitchMode::DirectProfile { name },
+                        target_device,
+                    } = action
+                    {
+                        let targets_dev = match target_device.as_deref() {
+                            Some(td) => td == device_id,
+                            None => src_id == device_id,
+                        };
+                        if targets_dev && name == old_name {
+                            *name = new_name.to_string();
+                        }
+                    }
+                }
+            }
+        }
+        true
     }
 
     pub fn update_interface_path(&mut self, device_id: &str, new_path: &str) -> bool {
@@ -344,6 +409,23 @@ pub fn load_config(path: &Path) -> Result<AppConfig, String> {
     let text = fs::read_to_string(path)
         .map_err(|e| format!("failed to read config {}: {e}", path.display()))?;
     toml::from_str(&text).map_err(|e| format!("failed to parse config {}: {e}", path.display()))
+}
+
+// Copies an unreadable config file to a sibling .bak path on a best-effort basis
+pub fn backup_config_file(path: &Path) -> Option<PathBuf> {
+    if !path.exists() {
+        return None;
+    }
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_else(|| "config.toml".into());
+    name.push(".bak");
+    let bak = match path.parent() {
+        Some(parent) => parent.join(name),
+        None => PathBuf::from(name),
+    };
+    fs::copy(path, &bak).ok().map(|_| bak)
 }
 
 fn temp_sibling_path(path: &Path) -> PathBuf {
@@ -718,7 +800,6 @@ mod tests {
             buttons: vec![
                 ButtonConfig {
                     id: "btn_a".into(),
-                    label: Some("Enter".into()),
                     trigger: InputTrigger::Key(KeyTrigger {
                         scancode: 0x1C,
                         extended: true,
@@ -732,7 +813,6 @@ mod tests {
                 },
                 ButtonConfig {
                     id: "btn_b".into(),
-                    label: None,
                     trigger: InputTrigger::Key(KeyTrigger {
                         scancode: 0x52,
                         extended: false,
@@ -746,7 +826,6 @@ mod tests {
                 },
                 ButtonConfig {
                     id: "btn_c".into(),
-                    label: Some("Note".into()),
                     trigger: InputTrigger::Key(KeyTrigger {
                         scancode: 0x4F,
                         extended: false,
@@ -787,7 +866,6 @@ mod tests {
             profile_order: vec!["Default".into()],
             buttons: vec![ButtonConfig {
                 id: "side_1".into(),
-                label: Some("Back".into()),
                 trigger: InputTrigger::Mouse(MouseTrigger::XButton1),
                 rect: RectF {
                     x: 0.0,
@@ -1042,5 +1120,84 @@ command = "cmd.exe"
 
         let _ = fs::remove_dir_all(&writable);
         let _ = fs::remove_dir_all(&fallback);
+    }
+
+    #[test]
+    fn find_device_blocks_vid_pid_fallback_when_configured_path_connected() {
+        let cfg = sample_config();
+        let configured = r"\\?\hid#vid_1532&pid_0084#slot1";
+        let sibling = r"\\?\hid#vid_1532&pid_0084#slot2";
+        assert_eq!(
+            cfg.find_device_id_with_presence(
+                ConfigDeviceKind::Mouse,
+                sibling,
+                Some("1532"),
+                Some("0084"),
+                |p| p.eq_ignore_ascii_case(configured),
+            ),
+            None
+        );
+        assert_eq!(
+            cfg.find_device_id_with_presence(
+                ConfigDeviceKind::Mouse,
+                sibling,
+                Some("1532"),
+                Some("0084"),
+                |_| false,
+            ),
+            Some(("mouse_1".into(), true))
+        );
+    }
+
+    #[test]
+    fn rename_profile_updates_direct_profile_references() {
+        let mut cfg = sample_config();
+        cfg.devices
+            .get_mut("mouse_1")
+            .unwrap()
+            .profiles
+            .get_mut("Default")
+            .unwrap()
+            .insert(
+                "side_2".into(),
+                Action::ProfileSwitch {
+                    mode: ProfileSwitchMode::DirectProfile {
+                        name: "Default".into(),
+                    },
+                    target_device: None,
+                },
+            );
+        assert!(cfg.rename_profile("mouse_1", "Default", "Work"));
+        assert_eq!(cfg.devices["mouse_1"].active_profile, "Work");
+        assert_eq!(
+            cfg.devices["kb_1"].profiles["Gaming"]["btn_b"],
+            Action::ProfileSwitch {
+                mode: ProfileSwitchMode::DirectProfile {
+                    name: "Work".into(),
+                },
+                target_device: Some("mouse_1".into()),
+            }
+        );
+        assert_eq!(
+            cfg.devices["mouse_1"].profiles["Work"]["side_2"],
+            Action::ProfileSwitch {
+                mode: ProfileSwitchMode::DirectProfile {
+                    name: "Work".into(),
+                },
+                target_device: None,
+            }
+        );
+        assert!(cfg.devices["kb_1"].profiles.contains_key("Default"));
+    }
+
+    #[test]
+    fn backup_config_file_copies_unreadable_toml() {
+        let dir = temp_dir("backup");
+        let path = dir.join("config.toml");
+        fs::write(&path, "invalid = [toml").unwrap();
+        let bak = backup_config_file(&path).unwrap();
+        assert_eq!(bak, dir.join("config.toml.bak"));
+        assert_eq!(fs::read_to_string(&bak).unwrap(), "invalid = [toml");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

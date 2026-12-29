@@ -39,7 +39,7 @@ impl WorkerHandle {
         let (tx, rx) = mpsc::channel::<ShellJob>();
         let join = thread::spawn(move || {
             #[cfg(windows)]
-            let _com = ComGuard::init_sta();
+            let _com = crate::win32::ComGuard::init_sta();
             while let Ok(job) = rx.recv() {
                 execute_job(&job);
             }
@@ -76,7 +76,14 @@ impl Drop for WorkerHandle {
     }
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
+fn is_ps1_script(command: &str) -> bool {
+    let trimmed = command.trim().trim_matches('"');
+    let lower = trimmed.to_ascii_lowercase();
+    lower.rsplit_once('.').is_some_and(|(_, ext)| ext == "ps1")
+}
+
+#[cfg(any(windows, test))]
 fn should_use_shell_execute(command: &str) -> bool {
     let trimmed = command.trim().trim_matches('"');
     let lower = trimmed.to_ascii_lowercase();
@@ -91,7 +98,6 @@ fn should_use_shell_execute(command: &str) -> bool {
         "bat"
             | "cmd"
             | "lnk"
-            | "ps1"
             | "vbs"
             | "url"
             | "txt"
@@ -104,10 +110,13 @@ fn should_use_shell_execute(command: &str) -> bool {
     )
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 fn build_command_line(command: &str, args: Option<&str>) -> String {
     let trimmed = command.trim();
-    let base = if trimmed.starts_with('"') && trimmed.ends_with('"') {
+    let base = if is_ps1_script(trimmed) {
+        let script = trimmed.trim_matches('"');
+        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\"")
+    } else if trimmed.starts_with('"') {
         trimmed.to_string()
     } else if trimmed.contains(' ') {
         format!("\"{trimmed}\"")
@@ -117,45 +126,6 @@ fn build_command_line(command: &str, args: Option<&str>) -> String {
     match args.map(str::trim).filter(|a| !a.is_empty()) {
         Some(a) => format!("{base} {a}"),
         None => base,
-    }
-}
-
-#[cfg(windows)]
-fn win32_error_code(err: &windows::core::Error) -> u32 {
-    let code = err.code().0 as u32;
-    if code & 0xFFFF_0000 == 0x8007_0000 {
-        code & 0xFFFF
-    } else {
-        code
-    }
-}
-
-#[cfg(windows)]
-struct ComGuard {
-    should_uninit: bool,
-}
-
-#[cfg(windows)]
-impl ComGuard {
-    fn init_sta() -> Self {
-        use windows::Win32::System::Com::{
-            CoInitializeEx, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-        };
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        Self {
-            should_uninit: hr.is_ok(),
-        }
-    }
-}
-
-#[cfg(windows)]
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.should_uninit {
-            unsafe {
-                windows::Win32::System::Com::CoUninitialize();
-            }
-        }
     }
 }
 
@@ -277,7 +247,10 @@ fn execute_job(job: &ShellJob) {
             let _ = CloseHandle(pi.hThread);
             let _ = CloseHandle(pi.hProcess);
         },
-        Err(e) if is_shell_fallback_error(win32_error_code(&e)) => {
+        Err(e)
+            if !is_ps1_script(&job.command)
+                && is_shell_fallback_error(crate::win32::win32_error_code(&e)) =>
+        {
             run_shell_execute(job);
         }
         Err(e) => {
@@ -308,5 +281,46 @@ mod tests {
         worker.submit(ShellJob::from_action(&action).unwrap());
         assert!(ShellJob::from_action(&Action::NoChange).is_none());
         worker.shutdown();
+    }
+
+    #[test]
+    fn shell_execute_routing() {
+        assert!(!should_use_shell_execute(r"C:\Apps\tool.exe"));
+        assert!(!should_use_shell_execute(
+            r#""C:\Program Files\App\tool.exe" --flag"#
+        ));
+        assert!(!should_use_shell_execute(r"C:\scripts\run.ps1"));
+        assert!(should_use_shell_execute(r"C:\scripts\run.bat"));
+        assert!(should_use_shell_execute(r"C:\scripts\run.cmd"));
+        assert!(should_use_shell_execute("https://example.com"));
+        assert!(should_use_shell_execute("ms-settings:display"));
+    }
+
+    #[test]
+    fn build_command_line_handles_spaces_quotes_and_ps1() {
+        assert_eq!(
+            build_command_line("notepad.exe", Some("notes.txt")),
+            "notepad.exe notes.txt"
+        );
+        assert_eq!(
+            build_command_line(r"C:\Program Files\App\tool.exe", Some("--flag")),
+            r#""C:\Program Files\App\tool.exe" --flag"#
+        );
+        assert_eq!(
+            build_command_line(r#""C:\Program Files\App\tool.exe" --flag"#, None),
+            r#""C:\Program Files\App\tool.exe" --flag"#
+        );
+        assert_eq!(
+            build_command_line(r#""C:\Program Files\App\tool.exe" --flag"#, Some("--extra")),
+            r#""C:\Program Files\App\tool.exe" --flag --extra"#
+        );
+        assert_eq!(
+            build_command_line(r"C:\my scripts\job.ps1", Some("-Name test")),
+            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\my scripts\job.ps1" -Name test"#
+        );
+        assert_eq!(
+            build_command_line(r#""C:\my scripts\job.ps1""#, None),
+            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\my scripts\job.ps1""#
+        );
     }
 }

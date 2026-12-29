@@ -53,10 +53,11 @@ mod app {
     use crate::ui::canvas_math::{format_trigger_short, vk_name};
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
-        register_dialog_class, set_font, settings_dialog, wide, DetectInputSignal, DetectSlot,
+        register_dialog_class, set_font, settings_dialog, DetectInputSignal, DetectSlot,
     };
     use crate::ui::image::{copy_image_to_assets, load_image_wic};
     use crate::updater::{spawn_relaunch, InstallOutcome, ReleaseInfo};
+    use crate::win32::{wide, ComGuard};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, VecDeque};
     use std::mem::size_of;
@@ -74,9 +75,6 @@ mod app {
         RedrawWindow, ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
         COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ,
         LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
-    };
-    use windows::Win32::System::Com::{
-        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::Dialogs::{
@@ -191,6 +189,7 @@ mod app {
         pub config: Arc<RwLock<AppConfig>>,
         pub config_path: PathBuf,
         pub config_saver: ConfigSaverTrigger,
+        pub config_load_error: Option<String>,
         pub paused: Arc<AtomicBool>,
         pub ui_bypass_lr_mouse: Arc<AtomicBool>,
         pub ui_capture_events: Arc<AtomicBool>,
@@ -283,30 +282,6 @@ mod app {
             }
             if let Some(join) = self.join.take() {
                 let _ = join.join();
-            }
-        }
-    }
-
-    struct ComGuard {
-        should_uninit: bool,
-    }
-
-    impl ComGuard {
-        fn init_sta() -> Self {
-            let hr =
-                unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-            Self {
-                should_uninit: hr.is_ok(),
-            }
-        }
-    }
-
-    impl Drop for ComGuard {
-        fn drop(&mut self) {
-            if self.should_uninit {
-                unsafe {
-                    CoUninitialize();
-                }
             }
         }
     }
@@ -455,6 +430,7 @@ mod app {
         dialog_depth: u32,
         pending_update_events: VecDeque<UiEvent>,
         edit_layout: bool,
+        detect_active: bool,
         learn_active: bool,
         record_active: bool,
         populating: Rc<Cell<bool>>,
@@ -471,7 +447,15 @@ mod app {
             self.bridge
                 .ui_bypass_lr_mouse
                 .store(bypass, Ordering::SeqCst);
-            let capture = (self.visible && !self.minimized) || self.learn_active || dialog_open;
+            let selected_is_mouse = self.selected_device.as_deref().is_some_and(|id| {
+                self.bridge.config.read().ok().is_some_and(|cfg| {
+                    cfg.devices
+                        .get(id)
+                        .is_some_and(|d| d.kind == ConfigDeviceKind::Mouse)
+                })
+            });
+            let capture =
+                self.detect_active || (self.visible && !self.minimized && selected_is_mouse);
             self.bridge
                 .ui_capture_events
                 .store(capture, Ordering::SeqCst);
@@ -729,6 +713,7 @@ mod app {
             self.refresh_ps_targets();
             self.load_editor_from_selected();
             self.update_status();
+            self.sync_bypass_flags();
         }
 
         fn refresh_ps_targets(&mut self) {
@@ -863,6 +848,18 @@ mod app {
                         Some(WPARAM(BST_CHECKED)),
                         Some(LPARAM(0)),
                     );
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SETCURSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.combo_ps_mode,
+                        CB_SETCURSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(0)),
+                    );
 
                     let type_idx = match &action {
                         Action::NoChange => 0usize,
@@ -972,6 +969,18 @@ mod app {
                     let _ = SetWindowTextW(self.ctrls.edit_trigger, w!("(none)"));
                     let _ = SendMessageW(
                         self.ctrls.combo_action,
+                        CB_SETCURSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SETCURSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SendMessageW(
+                        self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
                         Some(WPARAM(0)),
                         Some(LPARAM(0)),
@@ -1213,11 +1222,11 @@ mod app {
             }
         }
 
-        fn save_current_button(&mut self) {
+        fn save_current_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
             let (Some(dev_id), Some(btn_id)) =
                 (self.selected_device.clone(), self.selected_button.clone())
             else {
-                return;
+                return None;
             };
             let checked = |h: HWND| unsafe {
                 SendMessageW(h, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0 as usize
@@ -1334,8 +1343,10 @@ mod app {
                 }
             }
             self.bridge.config_saver.request_save();
+            let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
             self.set_hint("Saved button action.");
+            Some(cb)
         }
 
         fn apply_config(&self) {
@@ -1343,12 +1354,13 @@ mod app {
             self.set_hint("Configuration applied and saved.");
         }
 
-        fn handle_canvas_event(&mut self, ev: CanvasEvent) {
+        fn handle_canvas_event(&mut self, ev: CanvasEvent) -> Option<Arc<dyn Fn() + Send + Sync>> {
             match ev {
                 CanvasEvent::Selected(sel) => {
                     self.stop_modes();
                     self.selected_button = sel;
                     self.load_editor_from_selected();
+                    None
                 }
                 CanvasEvent::RectChanged { id, rect } => {
                     if let Some(dev_id) = &self.selected_device {
@@ -1360,17 +1372,17 @@ mod app {
                             }
                         }
                         self.bridge.config_saver.request_save();
+                        return Some(Arc::clone(&self.bridge.on_config_applied));
                     }
+                    None
                 }
                 CanvasEvent::CreateButton(rect) => {
                     let Some(dev_id) = self.selected_device.clone() else {
                         self.set_hint("Detect or select a device first.");
-                        return;
+                        return None;
                     };
                     let new_id = if let Ok(mut cfg) = self.bridge.config.write() {
-                        let Some(dev) = cfg.devices.get_mut(&dev_id) else {
-                            return;
-                        };
+                        let dev = cfg.devices.get_mut(&dev_id)?;
                         let mut n = dev.buttons.len() + 1;
                         let id = loop {
                             let cand = format!("btn_{n}");
@@ -1390,7 +1402,6 @@ mod app {
                         };
                         dev.buttons.push(ButtonConfig {
                             id: id.clone(),
-                            label: None,
                             trigger: default_trigger,
                             rect,
                         });
@@ -1401,15 +1412,18 @@ mod app {
                     if let Some(id) = new_id {
                         self.selected_button = Some(id);
                         self.bridge.config_saver.request_save();
+                        let cb = Arc::clone(&self.bridge.on_config_applied);
                         self.refresh_device_view();
                         self.set_hint("Created button. Click Learn to bind a physical input.");
+                        return Some(cb);
                     }
+                    None
                 }
                 CanvasEvent::DeleteSelected => {
                     let (Some(dev_id), Some(btn_id)) =
                         (self.selected_device.clone(), self.selected_button.clone())
                     else {
-                        return;
+                        return None;
                     };
                     if let Ok(mut cfg) = self.bridge.config.write() {
                         if let Some(dev) = cfg.devices.get_mut(&dev_id) {
@@ -1421,8 +1435,10 @@ mod app {
                     }
                     self.selected_button = None;
                     self.bridge.config_saver.request_save();
+                    let cb = Arc::clone(&self.bridge.on_config_applied);
                     self.refresh_device_view();
                     self.set_hint("Removed button.");
+                    Some(cb)
                 }
             }
         }
@@ -1488,7 +1504,12 @@ mod app {
             })
         }
 
-        fn apply_learned_trigger(&mut self, dev_id: &str, btn_id: &str, trigger: InputTrigger) {
+        fn apply_learned_trigger(
+            &mut self,
+            dev_id: &str,
+            btn_id: &str,
+            trigger: InputTrigger,
+        ) -> Arc<dyn Fn() + Send + Sync> {
             if let Ok(mut cfg) = self.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(dev_id) {
                     if let Some(btn) = dev.buttons.iter_mut().find(|b| b.id == btn_id) {
@@ -1497,8 +1518,10 @@ mod app {
                 }
             }
             self.bridge.config_saver.request_save();
+            let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
             self.set_hint(&format!("Bound to {}.", format_trigger_short(&trigger)));
+            cb
         }
 
         fn set_dialog_open(&mut self, open: bool) {
@@ -1622,7 +1645,7 @@ mod app {
         let Some((hwnd, dev_id, btn_id, trigger)) = pending_learn else {
             return;
         };
-        if matches!(
+        let apply_cb = if matches!(
             trigger,
             InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
         ) {
@@ -1644,12 +1667,13 @@ mod app {
                 st.set_hint("Cancelled primary mouse binding.");
                 return;
             }
-            st.apply_learned_trigger(&dev_id, &btn_id, trigger);
+            st.apply_learned_trigger(&dev_id, &btn_id, trigger)
         } else {
             state
                 .borrow_mut()
-                .apply_learned_trigger(&dev_id, &btn_id, trigger);
-        }
+                .apply_learned_trigger(&dev_id, &btn_id, trigger)
+        };
+        (apply_cb)();
     }
 
     fn open_file_dialog_modal(
@@ -1871,6 +1895,7 @@ mod app {
             config: Arc::clone(&b.config),
             config_path: b.config_path.clone(),
             config_saver: b.config_saver.clone(),
+            config_load_error: b.config_load_error.clone(),
             paused: Arc::clone(&b.paused),
             ui_bypass_lr_mouse: Arc::clone(&b.ui_bypass_lr_mouse),
             ui_capture_events: Arc::clone(&b.ui_capture_events),
@@ -1890,6 +1915,7 @@ mod app {
         let (hinst, hwnd, font, bridge_snap, slot) = {
             let mut st = state.borrow_mut();
             st.stop_modes();
+            st.detect_active = true;
             st.set_dialog_open(true);
             (
                 st.hinst,
@@ -1906,6 +1932,7 @@ mod app {
         }
         let apply_cb = {
             let mut st = state.borrow_mut();
+            st.detect_active = false;
             st.set_dialog_open(false);
             let Some(ch) = choice else {
                 return;
@@ -2004,16 +2031,25 @@ mod app {
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
         }
-        let mut st = state.borrow_mut();
-        st.set_dialog_open(false);
-        if let Some(name) = next {
-            if let Ok(mut cfg) = st.bridge.config.write() {
-                if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                    dev.display_name = name;
+        let apply_cb = {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(false);
+            if let Some(name) = next {
+                if let Ok(mut cfg) = st.bridge.config.write() {
+                    if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                        dev.display_name = name;
+                    }
                 }
+                st.bridge.config_saver.request_save();
+                let cb = Arc::clone(&st.bridge.on_config_applied);
+                st.refresh_all();
+                Some(cb)
+            } else {
+                None
             }
-            st.bridge.config_saver.request_save();
-            st.refresh_all();
+        };
+        if let Some(cb) = apply_cb {
+            (cb)();
         }
     }
 
@@ -2037,16 +2073,21 @@ mod app {
         };
         match copy_image_to_assets(&src, &assets_dir(), &dev_id) {
             Ok(rel) => {
-                let mut st = state.borrow_mut();
-                if let Ok(mut cfg) = st.bridge.config.write() {
-                    if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                        dev.image_path = Some(rel);
+                let apply_cb = {
+                    let mut st = state.borrow_mut();
+                    if let Ok(mut cfg) = st.bridge.config.write() {
+                        if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                            dev.image_path = Some(rel);
+                        }
                     }
-                }
-                st.loaded_image_key = None;
-                st.bridge.config_saver.request_save();
-                st.refresh_device_view();
-                st.set_hint("Loaded device image.");
+                    st.loaded_image_key = None;
+                    st.bridge.config_saver.request_save();
+                    let cb = Arc::clone(&st.bridge.on_config_applied);
+                    st.refresh_device_view();
+                    st.set_hint("Loaded device image.");
+                    cb
+                };
+                (apply_cb)();
             }
             Err(e) => {
                 let hwnd = {
@@ -2085,22 +2126,27 @@ mod app {
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
         }
-        let mut st = state.borrow_mut();
-        st.set_dialog_open(false);
-        let Some(name) = name else {
-            return;
-        };
-        if let Ok(mut cfg) = st.bridge.config.write() {
-            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                if !dev.profiles.contains_key(&name) {
-                    dev.profiles.insert(name.clone(), BTreeMap::new());
-                    dev.profile_order.push(name.clone());
-                    dev.active_profile = name;
+        let apply_cb = {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(false);
+            let Some(name) = name else {
+                return;
+            };
+            if let Ok(mut cfg) = st.bridge.config.write() {
+                if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                    if !dev.profiles.contains_key(&name) {
+                        dev.profiles.insert(name.clone(), BTreeMap::new());
+                        dev.profile_order.push(name.clone());
+                        dev.active_profile = name;
+                    }
                 }
             }
-        }
-        st.bridge.config_saver.request_save();
-        st.refresh_device_view();
+            st.bridge.config_saver.request_save();
+            let cb = Arc::clone(&st.bridge.on_config_applied);
+            st.refresh_device_view();
+            cb
+        };
+        (apply_cb)();
     }
 
     fn on_profile_copy_dispatch(state: &Rc<RefCell<MainState>>) {
@@ -2138,22 +2184,27 @@ mod app {
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
         }
-        let mut st = state.borrow_mut();
-        st.set_dialog_open(false);
-        let Some(name) = next else {
-            return;
-        };
-        if let Ok(mut cfg) = st.bridge.config.write() {
-            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                if !dev.profiles.contains_key(&name) {
-                    dev.profiles.insert(name.clone(), map);
-                    dev.profile_order.push(name.clone());
-                    dev.active_profile = name;
+        let apply_cb = {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(false);
+            let Some(name) = next else {
+                return;
+            };
+            if let Ok(mut cfg) = st.bridge.config.write() {
+                if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                    if !dev.profiles.contains_key(&name) {
+                        dev.profiles.insert(name.clone(), map);
+                        dev.profile_order.push(name.clone());
+                        dev.active_profile = name;
+                    }
                 }
             }
-        }
-        st.bridge.config_saver.request_save();
-        st.refresh_device_view();
+            st.bridge.config_saver.request_save();
+            let cb = Arc::clone(&st.bridge.on_config_applied);
+            st.refresh_device_view();
+            cb
+        };
+        (apply_cb)();
     }
 
     fn on_profile_rename_dispatch(state: &Rc<RefCell<MainState>>) {
@@ -2188,32 +2239,27 @@ mod app {
         if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
             return;
         }
-        let mut st = state.borrow_mut();
-        st.set_dialog_open(false);
-        let Some(name) = next else {
-            return;
-        };
-        if name == cur {
-            return;
-        }
-        if let Ok(mut cfg) = st.bridge.config.write() {
-            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                if dev.profiles.contains_key(&name) {
-                    return;
-                }
-                if let Some(data) = dev.profiles.remove(&cur) {
-                    dev.profiles.insert(name.clone(), data);
-                    for slot in &mut dev.profile_order {
-                        if slot == &cur {
-                            *slot = name.clone();
-                        }
-                    }
-                    dev.active_profile = name;
-                }
+        let apply_cb = {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(false);
+            let Some(name) = next else {
+                return;
+            };
+            let renamed = st
+                .bridge
+                .config
+                .write()
+                .ok()
+                .is_some_and(|mut cfg| cfg.rename_profile(&dev_id, &cur, &name));
+            if !renamed {
+                return;
             }
-        }
-        st.bridge.config_saver.request_save();
-        st.refresh_device_view();
+            st.bridge.config_saver.request_save();
+            let cb = Arc::clone(&st.bridge.on_config_applied);
+            st.refresh_device_view();
+            cb
+        };
+        (apply_cb)();
     }
 
     fn on_settings_dispatch(state: &Rc<RefCell<MainState>>) {
@@ -2283,29 +2329,42 @@ mod app {
         }
         if unsafe { IsWindow(Some(hwnd)).as_bool() } {
             state.borrow_mut().refresh_all();
-            maybe_show_fallback_notice(state);
+            maybe_show_startup_notices(state);
         }
     }
 
-    fn maybe_show_fallback_notice(state: &Rc<RefCell<MainState>>) {
+    fn show_notice_box(
+        state: &Rc<RefCell<MainState>>,
+        title: PCWSTR,
+        body: &str,
+        flags: windows::Win32::UI::WindowsAndMessaging::MESSAGEBOX_STYLE,
+    ) {
+        let hwnd = {
+            let mut st = state.borrow_mut();
+            st.set_dialog_open(true);
+            st.hwnd
+        };
+        let text_w = wide(body);
+        unsafe {
+            let _ = MessageBoxW(Some(hwnd), PCWSTR(text_w.as_ptr()), title, flags);
+        }
+        if unsafe { IsWindow(Some(hwnd)).as_bool() } {
+            state.borrow_mut().set_dialog_open(false);
+        }
+    }
+
+    fn maybe_show_startup_notices(state: &Rc<RefCell<MainState>>) {
         if let Some(notice) = crate::config::take_fallback_notice() {
-            let hwnd = {
-                let mut st = state.borrow_mut();
-                st.set_dialog_open(true);
-                st.hwnd
-            };
-            let text_w = wide(&notice);
-            unsafe {
-                let _ = MessageBoxW(
-                    Some(hwnd),
-                    PCWSTR(text_w.as_ptr()),
-                    w!("Storage Location Notice"),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
-            if unsafe { IsWindow(Some(hwnd)).as_bool() } {
-                state.borrow_mut().set_dialog_open(false);
-            }
+            show_notice_box(
+                state,
+                w!("Storage Location Notice"),
+                &notice,
+                MB_OK | MB_ICONINFORMATION,
+            );
+        }
+        let cfg_err = state.borrow_mut().bridge.config_load_error.take();
+        if let Some(err) = cfg_err {
+            show_notice_box(state, w!("Config Load Error"), &err, MB_OK | MB_ICONWARNING);
         }
     }
 
@@ -2480,6 +2539,7 @@ mod app {
                             }
                         }
                         st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
                 (ID_CHK_CANON_NUMPAD, c) if c == BN_CLICKED as u16 => {
@@ -2502,6 +2562,7 @@ mod app {
                             }
                         }
                         st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
                 (ID_BTN_PROF_REMOVE, c) if c == BN_CLICKED as u16 => {
@@ -2519,6 +2580,7 @@ mod app {
                             }
                         }
                         st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
                 }
@@ -2538,6 +2600,7 @@ mod app {
                             }
                         }
                         st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
                 }
@@ -2557,6 +2620,7 @@ mod app {
                             }
                         }
                         st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
                 }
@@ -2594,7 +2658,9 @@ mod app {
                         st.set_hint("Press target key or chord (Esc cancels)...");
                     }
                 }
-                (ID_BTN_SAVE_BTN, c) if c == BN_CLICKED as u16 => st.save_current_button(),
+                (ID_BTN_SAVE_BTN, c) if c == BN_CLICKED as u16 => {
+                    deferred_apply = st.save_current_button();
+                }
                 _ => {}
             }
         }
@@ -2846,8 +2912,12 @@ mod app {
                 hwnd,
                 hinst,
                 Rc::new(RefCell::new(move |ev| {
-                    if let Some(rc) = slot_cb.borrow().as_ref() {
-                        rc.borrow_mut().handle_canvas_event(ev);
+                    let cb = slot_cb
+                        .borrow()
+                        .as_ref()
+                        .and_then(|rc| rc.borrow_mut().handle_canvas_event(ev));
+                    if let Some(apply) = cb {
+                        (apply)();
                     }
                 })),
             ) {
@@ -3357,6 +3427,18 @@ mod app {
                     Some(LPARAM(lw.as_ptr() as isize)),
                 );
             }
+            let _ = SendMessageW(
+                ctrls.combo_vk,
+                CB_SETCURSEL,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
+            let _ = SendMessageW(
+                ctrls.combo_ps_mode,
+                CB_SETCURSEL,
+                Some(WPARAM(0)),
+                Some(LPARAM(0)),
+            );
 
             let populating = Rc::new(Cell::new(false));
             let state = Rc::new(RefCell::new(MainState {
@@ -3381,6 +3463,7 @@ mod app {
                 dialog_depth: 0,
                 pending_update_events: VecDeque::new(),
                 edit_layout: false,
+                detect_active: false,
                 learn_active: false,
                 record_active: false,
                 populating: Rc::clone(&populating),
@@ -3407,7 +3490,7 @@ mod app {
             if start_visible {
                 let _ = ShowWindow(hwnd, SW_SHOW);
                 let _ = SetForegroundWindow(hwnd);
-                maybe_show_fallback_notice(&state);
+                maybe_show_startup_notices(&state);
             }
             let _ = ready.send(Ok(hwnd.0 as isize));
 

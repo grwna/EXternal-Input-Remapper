@@ -5,6 +5,7 @@ use crate::config::{
 use crate::device::{enumerate_devices, DeviceKind};
 use crate::input::{InputTrigger, MouseTrigger};
 use crate::ui::UiBridge;
+use crate::win32::wide;
 use crate::winusb::enumerate_winusb_devices;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -13,8 +14,8 @@ use std::sync::{Arc, Mutex};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetSysColor, GetSysColorBrush, PtInRect, SetBkColor, SetBkMode, COLOR_BTNFACE, HDC, HFONT,
-    TRANSPARENT,
+    GetMonitorInfoW, GetSysColor, GetSysColorBrush, MonitorFromWindow, PtInRect, SetBkColor,
+    SetBkMode, COLOR_BTNFACE, HDC, HFONT, MONITORINFO, MONITOR_DEFAULTTONEAREST, TRANSPARENT,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
@@ -58,10 +59,6 @@ pub const HOTKEY_CHOICES: &[(u16, &str)] = &[
     (0x24, "Home"),
     (0x23, "End"),
 ];
-
-pub fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
-}
 
 pub fn set_font(hwnd: HWND, font: HFONT) {
     unsafe {
@@ -159,7 +156,19 @@ unsafe fn center_over(owner: HWND, width: i32, height: i32) -> (i32, i32) {
     if GetWindowRect(owner, &mut rc).is_ok() {
         let cx = rc.left + ((rc.right - rc.left) - width) / 2;
         let cy = rc.top + ((rc.bottom - rc.top) - height) / 2;
-        (cx.max(20), cy.max(20))
+        let hmon = MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            let work = mi.rcWork;
+            let max_x = (work.right - width).max(work.left);
+            let max_y = (work.bottom - height).max(work.top);
+            (cx.clamp(work.left, max_x), cy.clamp(work.top, max_y))
+        } else {
+            (cx, cy)
+        }
     } else {
         (100, 100)
     }

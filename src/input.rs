@@ -32,26 +32,6 @@ pub fn normalize_raw_key(make_code: u16, flags: u16, vkey: u16) -> KeyTrigger {
     }
 }
 
-// Normalizes low-level hook keyboard fields into a unified trigger
-pub fn normalize_hook_key(scan_code: u16, extended: bool, vk: u16) -> KeyTrigger {
-    if vk == VK_PAUSE {
-        KeyTrigger {
-            scancode: SC_NUMLOCK,
-            extended: false,
-        }
-    } else if vk == VK_NUMLOCK {
-        KeyTrigger {
-            scancode: SC_NUMLOCK,
-            extended: true,
-        }
-    } else {
-        KeyTrigger {
-            scancode: scan_code,
-            extended,
-        }
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MouseTrigger {
     XButton1,
@@ -139,11 +119,6 @@ pub enum Output {
         target_device: Option<String>,
     },
     Shell(Action),
-}
-
-// Parses an action from a TOML snippet, used by the later config layer
-pub fn parse_action(text: &str) -> Result<Action, toml::de::Error> {
-    toml::from_str(text)
 }
 
 // Phase 1 verification mapping used by --test-remap
@@ -652,19 +627,6 @@ mod tests {
     }
 
     #[test]
-    fn parses_action_toml() {
-        assert_eq!(
-            parse_action(
-                "[SingleKey]
-vk = 13"
-            )
-            .unwrap(),
-            Action::SingleKey { vk: 13 }
-        );
-        assert!(parse_action("nonsense").is_err());
-    }
-
-    #[test]
     fn test_remap_table() {
         assert!(test_remap_action(InputTrigger::Mouse(MouseTrigger::XButton1)).is_some());
         assert!(test_remap_action(InputTrigger::Mouse(MouseTrigger::Left)).is_none());
@@ -679,8 +641,6 @@ vk = 13"
     #[test]
     fn numlock_and_pause_normalization() {
         let raw_numlock = normalize_raw_key(SC_NUMLOCK, 0, VK_NUMLOCK);
-        let hook_numlock = normalize_hook_key(SC_NUMLOCK, false, VK_NUMLOCK);
-        let hook_numlock_ext = normalize_hook_key(SC_NUMLOCK, true, VK_NUMLOCK);
         assert_eq!(
             raw_numlock,
             KeyTrigger {
@@ -688,12 +648,9 @@ vk = 13"
                 extended: true
             }
         );
-        assert_eq!(hook_numlock, raw_numlock);
-        assert_eq!(hook_numlock_ext, raw_numlock);
 
         let raw_pause_e1 = normalize_raw_key(0x1D, RI_KEY_E1, VK_PAUSE);
         let raw_pause_flag = normalize_raw_key(0x1D, RI_KEY_E1, 0);
-        let hook_pause = normalize_hook_key(SC_NUMLOCK, false, VK_PAUSE);
         assert_eq!(
             raw_pause_e1,
             KeyTrigger {
@@ -702,11 +659,9 @@ vk = 13"
             }
         );
         assert_eq!(raw_pause_flag, raw_pause_e1);
-        assert_eq!(hook_pause, raw_pause_e1);
         assert_ne!(raw_numlock, raw_pause_e1);
 
         let raw_lctrl = normalize_raw_key(0x1D, 0, VK_CONTROL);
-        let hook_lctrl = normalize_hook_key(0x1D, false, VK_CONTROL);
         assert_eq!(
             raw_lctrl,
             KeyTrigger {
@@ -714,7 +669,6 @@ vk = 13"
                 extended: false
             }
         );
-        assert_eq!(hook_lctrl, raw_lctrl);
         assert_ne!(raw_pause_e1, raw_lctrl);
     }
 }

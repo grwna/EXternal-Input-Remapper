@@ -8,7 +8,6 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const CORRELATION_TIMEOUT: Duration = Duration::from_millis(20);
 
 // Virtual key codes shared by platform independent logic
-pub const VK_CANCEL: u16 = 0x03;
 pub const VK_SHIFT: u16 = 0x10;
 pub const VK_CONTROL: u16 = 0x11;
 pub const VK_MENU: u16 = 0x12;

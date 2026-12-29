@@ -1,3 +1,4 @@
+use crate::win32::{wide, ComGuard};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::path::Path;
@@ -5,9 +6,6 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
-use windows::Win32::System::Com::{
-    CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE,
-};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
@@ -73,29 +71,6 @@ pub type EventFn = Arc<dyn Fn(TrayEvent) + Send + Sync>;
 enum TrayCommand {
     UpdateTooltip(String),
     ShowBalloon { title: String, body: String },
-}
-
-struct ComGuard {
-    should_uninit: bool,
-}
-
-impl ComGuard {
-    fn init_sta() -> Self {
-        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) };
-        Self {
-            should_uninit: hr.is_ok(),
-        }
-    }
-}
-
-impl Drop for ComGuard {
-    fn drop(&mut self) {
-        if self.should_uninit {
-            unsafe {
-                CoUninitialize();
-            }
-        }
-    }
 }
 
 struct TrayState {
@@ -255,10 +230,6 @@ unsafe fn apply_balloon(hwnd: HWND, title: &str, body: &str) {
     copy_utf16_fixed(&mut nid.szInfoTitle, title);
     copy_utf16_fixed(&mut nid.szInfo, body);
     let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
 }
 
 unsafe fn show_context_menu(hwnd: HWND, state: &TrayState) {

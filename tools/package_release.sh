@@ -16,14 +16,6 @@ options:
 EOF
 }
 
-warn() {
-  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-    echo "::warning::$1"
-  else
-    printf 'warning: %s\n' "$1" >&2
-  fi
-}
-
 fail() {
   if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
     echo "::error::$1"
@@ -118,5 +110,5 @@ mkdir -p -- "$(dirname -- "$verification_md")"
 
 declared=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
 if [[ -n "$declared" && "${tag#v}" != "$declared" ]]; then
-  warn "The tag $tag does not match Cargo.toml version $declared"
+  fail "The tag $tag does not match Cargo.toml version $declared"
 fi

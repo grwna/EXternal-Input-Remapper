@@ -16,7 +16,6 @@ const MAX_EXE_BYTES: usize = 50 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReleaseInfo {
     pub tag_name: String,
-    pub html_url: String,
     pub exe_name: String,
     pub exe_url: String,
     pub sums_url: String,
@@ -383,11 +382,6 @@ pub fn parse_github_release_json(json: &str) -> Result<ReleaseInfo, String> {
         .filter(|s| !s.trim().is_empty())
         .ok_or_else(|| "release JSON missing tag_name".to_string())?
         .to_string();
-    let html_url = root
-        .get("html_url")
-        .and_then(JsonVal::as_str)
-        .ok_or_else(|| "release JSON missing html_url".to_string())?
-        .to_string();
     let assets = root
         .get("assets")
         .and_then(JsonVal::as_array)
@@ -420,7 +414,6 @@ pub fn parse_github_release_json(json: &str) -> Result<ReleaseInfo, String> {
 
     Ok(ReleaseInfo {
         tag_name,
-        html_url,
         exe_name,
         exe_url,
         sums_url,
@@ -438,67 +431,79 @@ const SHA256_K: [u32; 64] = [
     0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
 
-// Computes FIPS 180-4 SHA-256 and returns lowercase 64-character hex
+fn compress_block(h: &mut [u32; 8], block: &[u8; 64], w: &mut [u32; 64]) {
+    for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
+        w[i] = u32::from_be_bytes(*word);
+    }
+    for i in 16..64 {
+        let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
+        let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
+        w[i] = w[i - 16]
+            .wrapping_add(s0)
+            .wrapping_add(w[i - 7])
+            .wrapping_add(s1);
+    }
+
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = *h;
+    for i in 0..64 {
+        let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
+        let ch = (e & f) ^ ((!e) & g);
+        let temp1 = hh
+            .wrapping_add(s1)
+            .wrapping_add(ch)
+            .wrapping_add(SHA256_K[i])
+            .wrapping_add(w[i]);
+        let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
+        let maj = (a & b) ^ (a & c) ^ (b & c);
+        let temp2 = s0.wrapping_add(maj);
+
+        hh = g;
+        g = f;
+        f = e;
+        e = d.wrapping_add(temp1);
+        d = c;
+        c = b;
+        b = a;
+        a = temp1.wrapping_add(temp2);
+    }
+
+    h[0] = h[0].wrapping_add(a);
+    h[1] = h[1].wrapping_add(b);
+    h[2] = h[2].wrapping_add(c);
+    h[3] = h[3].wrapping_add(d);
+    h[4] = h[4].wrapping_add(e);
+    h[5] = h[5].wrapping_add(f);
+    h[6] = h[6].wrapping_add(g);
+    h[7] = h[7].wrapping_add(hh);
+}
+
+// Computes FIPS 180-4 SHA-256 without copying the input buffer
 pub fn sha256_hex(data: &[u8]) -> String {
     let mut h: [u32; 8] = [
         0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
         0x5be0cd19,
     ];
-
-    let bit_len = (data.len() as u64).wrapping_mul(8);
-    let mut padded = Vec::with_capacity((data.len() + 9).div_ceil(64) * 64);
-    padded.extend_from_slice(data);
-    padded.push(0x80);
-    while (padded.len() % 64) != 56 {
-        padded.push(0x00);
-    }
-    padded.extend_from_slice(&bit_len.to_be_bytes());
-
     let mut w = [0u32; 64];
-    for block in padded.as_chunks::<64>().0 {
-        for (i, word) in block.as_chunks::<4>().0.iter().enumerate() {
-            w[i] = u32::from_be_bytes(*word);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
 
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let temp1 = hh
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(SHA256_K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let temp2 = s0.wrapping_add(maj);
+    let (blocks, rem) = data.as_chunks::<64>();
+    for block in blocks {
+        compress_block(&mut h, block, &mut w);
+    }
 
-            hh = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(temp1);
-            d = c;
-            c = b;
-            b = a;
-            a = temp1.wrapping_add(temp2);
-        }
-
-        h[0] = h[0].wrapping_add(a);
-        h[1] = h[1].wrapping_add(b);
-        h[2] = h[2].wrapping_add(c);
-        h[3] = h[3].wrapping_add(d);
-        h[4] = h[4].wrapping_add(e);
-        h[5] = h[5].wrapping_add(f);
-        h[6] = h[6].wrapping_add(g);
-        h[7] = h[7].wrapping_add(hh);
+    let mut tail = [0u8; 128];
+    let rem_len = rem.len();
+    tail[..rem_len].copy_from_slice(rem);
+    tail[rem_len] = 0x80;
+    let bit_len = (data.len() as u64).wrapping_mul(8);
+    if rem_len < 56 {
+        tail[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        let first: &[u8; 64] = tail[..64].try_into().unwrap();
+        compress_block(&mut h, first, &mut w);
+    } else {
+        tail[120..128].copy_from_slice(&bit_len.to_be_bytes());
+        let (first, second) = tail.split_at(64);
+        compress_block(&mut h, first.try_into().unwrap(), &mut w);
+        compress_block(&mut h, second.try_into().unwrap(), &mut w);
     }
 
     let mut out = String::with_capacity(64);
@@ -551,8 +556,9 @@ pub fn verify_sha256(data: &[u8], expected_hex: &str) -> bool {
 #[cfg(windows)]
 mod win {
     use super::*;
-    use crate::config::app_data_dir;
+    use crate::config::{app_data_dir, probe_dir_writable};
     use crate::constants::{APP_NAME, APP_VERSION, GITHUB_REPO};
+    use crate::win32::wide;
     use std::ffi::{c_void, OsString};
     use std::fs::{self, File};
     use std::io::Write;
@@ -600,26 +606,10 @@ mod win {
         }
     }
 
-    fn wide(s: &str) -> Vec<u16> {
-        s.encode_utf16().chain(Some(0)).collect()
-    }
-
     fn exe_with_suffix(exe: &Path, suffix: &str) -> PathBuf {
         let mut os: OsString = exe.as_os_str().to_os_string();
         os.push(suffix);
         PathBuf::from(os)
-    }
-
-    fn is_dir_writable(dir: &Path) -> bool {
-        let probe = dir.join(format!(".{APP_NAME}-upd-{}.tmp", std::process::id()));
-        match File::create(&probe) {
-            Ok(f) => {
-                drop(f);
-                let _ = fs::remove_file(&probe);
-                true
-            }
-            Err(_) => false,
-        }
     }
 
     fn query_location_header(hreq: *mut c_void) -> Result<String, String> {
@@ -884,7 +874,7 @@ mod win {
 
         let current_exe =
             std::env::current_exe().map_err(|e| format!("failed to locate current exe: {e}"))?;
-        let writable = current_exe.parent().is_some_and(is_dir_writable);
+        let writable = current_exe.parent().is_some_and(probe_dir_writable);
         if !writable {
             let dir = app_data_dir();
             fs::create_dir_all(&dir)
@@ -1123,6 +1113,27 @@ mod tests {
                 b"abcdefghbcdefghicdefghijdefghijkefghijklfghijklmghijklmnhijklmnoijklmnopjklmnopqklmnopqrlmnopqrsmnopqrstnopqrstu"
             ),
             "cf5b16a778af8380036ce59e7b0492370b249b11e8f07a51afac45037afee9d1"
+        );
+        // Padding boundary lengths: 55 (1 block), 56 (2 blocks), 64 (exact chunk), 65 (2 blocks)
+        assert_eq!(
+            sha256_hex(&[b'a'; 55]),
+            "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"
+        );
+        assert_eq!(
+            sha256_hex(&[b'a'; 56]),
+            "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"
+        );
+        assert_eq!(
+            sha256_hex(&[b'a'; 63]),
+            "7d3e74a05d7db15bce4ad9ec0658ea98e3f06eeecf16b4c6fff2da457ddc2f34"
+        );
+        assert_eq!(
+            sha256_hex(&[b'a'; 64]),
+            "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"
+        );
+        assert_eq!(
+            sha256_hex(&[b'a'; 65]),
+            "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"
         );
     }
 

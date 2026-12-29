@@ -5,6 +5,7 @@ use crate::ui::canvas_math::{
     px_to_norm, scaled_fit_rect, HitZone, PixelRect, MAX_ZOOM, MIN_BUTTON_NORM, MIN_ZOOM,
 };
 use crate::ui::image::LoadedImage;
+use crate::win32::wide;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashSet};
 use std::rc::{Rc, Weak};
@@ -24,24 +25,21 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     ReleaseCapture, SetCapture, SetFocus, VK_DELETE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW, LoadCursorW, RegisterClassW,
-    SetCursor, SetWindowLongPtrW, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDC_CROSS,
-    IDC_SIZEALL, IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, WM_CAPTURECHANGED,
-    WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-    WM_NCDESTROY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WNDCLASSW,
+    DefWindowProcW, GetClientRect, GetWindowLongPtrW, LoadCursorW, RegisterClassW, SetCursor,
+    SetWindowLongPtrW, CS_HREDRAW, CS_VREDRAW, GWLP_USERDATA, IDC_ARROW, IDC_CROSS, IDC_SIZEALL,
+    IDC_SIZENESW, IDC_SIZENS, IDC_SIZENWSE, IDC_SIZEWE, WM_CAPTURECHANGED, WM_ERASEBKGND,
+    WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCDESTROY, WM_PAINT,
+    WM_SETCURSOR, WM_SIZE, WNDCLASSW,
 };
 
 pub const CANVAS_CLASS: &str = "InputRemapperCanvas";
+pub const CANVAS_BG_RGB: (u8, u8, u8) = (236, 239, 244);
 const EDGE_HIT_PX: i32 = 6;
 const PLACEHOLDER_PAD: i32 = 16;
 const MK_CONTROL_FLAG: u32 = 0x0008;
 
 fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
     COLORREF((r as u32) | ((g as u32) << 8) | ((b as u32) << 16))
-}
-
-fn wide(s: &str) -> Vec<u16> {
-    s.encode_utf16().chain(Some(0)).collect()
 }
 
 fn loword_i16(lparam: LPARAM) -> i32 {
@@ -286,12 +284,6 @@ impl CanvasControl {
             }
         }
     }
-
-    pub fn destroy(&self) {
-        unsafe {
-            let _ = DestroyWindow(self.hwnd);
-        }
-    }
 }
 
 pub fn create_canvas(
@@ -399,7 +391,7 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
     let mem_bmp = CreateCompatibleBitmap(hdc, cw, ch);
     let old_bmp = SelectObject(mem_dc, HGDIOBJ(mem_bmp.0));
 
-    let bg = CreateSolidBrush(rgb(236, 239, 244));
+    let bg = CreateSolidBrush(rgb(CANVAS_BG_RGB.0, CANVAS_BG_RGB.1, CANVAS_BG_RGB.2));
     let _ = FillRect(mem_dc, &client, bg);
     let _ = DeleteObject(HGDIOBJ(bg.0));
 

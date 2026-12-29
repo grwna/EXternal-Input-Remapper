@@ -27,7 +27,7 @@ use windows::Win32::Devices::Usb::{
 };
 use windows::Win32::Foundation::{
     CloseHandle, ERROR_BAD_COMMAND, ERROR_DEVICE_NOT_CONNECTED, ERROR_GEN_FAILURE,
-    ERROR_OPERATION_ABORTED, ERROR_SEM_TIMEOUT, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE,
+    ERROR_OPERATION_ABORTED, ERROR_SEM_TIMEOUT, ERROR_SUCCESS, GENERIC_READ, GENERIC_WRITE, HANDLE,
     WIN32_ERROR,
 };
 use windows::Win32::Storage::FileSystem::{
@@ -405,17 +405,125 @@ pub fn enumerate_winusb_devices() -> Vec<WinUsbDeviceInfo> {
     results
 }
 
-fn win32_error_from(err: &windows::core::Error) -> WIN32_ERROR {
-    let code = err.code().0 as u32;
-    if code & 0xFFFF_0000 == 0x8007_0000 {
-        WIN32_ERROR(code & 0xFFFF)
-    } else {
-        WIN32_ERROR(code)
+struct WinUsbSession {
+    file: HANDLE,
+    winusb: WINUSB_INTERFACE_HANDLE,
+    pipe: WINUSB_PIPE_INFORMATION,
+}
+
+impl Drop for WinUsbSession {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = WinUsb_Free(self.winusb);
+            let _ = CloseHandle(self.file);
+        }
     }
 }
 
+fn open_winusb_session(
+    info: &WinUsbDeviceInfo,
+    vp: &str,
+    log_tx: &mpsc::Sender<String>,
+) -> Option<WinUsbSession> {
+    let path_w = crate::win32::wide(&info.interface_path);
+    let handle = unsafe {
+        CreateFileW(
+            PCWSTR(path_w.as_ptr()),
+            GENERIC_READ.0 | GENERIC_WRITE.0,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            None,
+            OPEN_EXISTING,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
+            None,
+        )
+    };
+    let handle = match handle {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = log_tx.send(format!("[winusb] open failed VID:PID={vp}: {e}"));
+            return None;
+        }
+    };
+
+    let mut winusb_handle = WINUSB_INTERFACE_HANDLE::default();
+    if let Err(e) = unsafe { WinUsb_Initialize(handle, &mut winusb_handle) } {
+        let _ = log_tx.send(format!("[winusb] init failed VID:PID={vp}: {e}"));
+        unsafe {
+            let _ = CloseHandle(handle);
+        }
+        return None;
+    }
+
+    let mut session = WinUsbSession {
+        file: handle,
+        winusb: winusb_handle,
+        pipe: WINUSB_PIPE_INFORMATION::default(),
+    };
+
+    let mut iface_desc = USB_INTERFACE_DESCRIPTOR::default();
+    if let Err(e) = unsafe { WinUsb_QueryInterfaceSettings(session.winusb, 0, &mut iface_desc) } {
+        let _ = log_tx.send(format!("[winusb] query interface failed VID:PID={vp}: {e}"));
+        return None;
+    }
+
+    if iface_desc.bInterfaceClass == 0x03
+        && iface_desc.bInterfaceSubClass == 0x01
+        && iface_desc.bInterfaceProtocol == 0x01
+    {
+        let setup = WINUSB_SETUP_PACKET {
+            RequestType: 0x21,
+            Request: 0x0B,
+            Value: 0,
+            Index: iface_desc.bInterfaceNumber as u16,
+            Length: 0,
+        };
+        let mut transferred = 0u32;
+        let _ = unsafe {
+            WinUsb_ControlTransfer(session.winusb, setup, None, Some(&mut transferred), None)
+        };
+    }
+
+    let mut interrupt_in: Option<WINUSB_PIPE_INFORMATION> = None;
+    for ep in 0..iface_desc.bNumEndpoints {
+        let mut pipe = WINUSB_PIPE_INFORMATION::default();
+        if unsafe { WinUsb_QueryPipe(session.winusb, 0, ep, &mut pipe) }.is_ok()
+            && pipe.PipeType == UsbdPipeTypeInterrupt
+            && (pipe.PipeId & 0x80 != 0)
+        {
+            interrupt_in = Some(pipe);
+            break;
+        }
+    }
+    let Some(pipe) = interrupt_in else {
+        let _ = log_tx.send(format!(
+            "[winusb] no interrupt IN pipe found VID:PID={vp} path={}",
+            info.interface_path
+        ));
+        return None;
+    };
+
+    let timeout = PIPE_TIMEOUT_MS;
+    if let Err(e) = unsafe {
+        WinUsb_SetPipePolicy(
+            session.winusb,
+            pipe.PipeId,
+            PIPE_TRANSFER_TIMEOUT,
+            size_of::<u32>() as u32,
+            &timeout as *const u32 as *const c_void,
+        )
+    } {
+        let _ = log_tx.send(format!(
+            "[winusb] set pipe timeout failed VID:PID={vp}: {e}"
+        ));
+        return None;
+    }
+
+    session.pipe = pipe;
+    Some(session)
+}
+
 fn release_passthrough(
-    held_passthrough: &mut Vec<u16>,
+    held_passthrough: &mut Vec<(u8, u16)>,
     device_id: Option<&str>,
     emit: &(dyn Fn(Option<&str>, &[Output]) + Send + Sync),
 ) {
@@ -423,9 +531,23 @@ fn release_passthrough(
         let outs: Vec<Output> = held_passthrough
             .drain(..)
             .rev()
-            .map(Output::KeyUp)
+            .map(|(_, vk)| Output::KeyUp(vk))
             .collect();
         emit(device_id, &outs);
+    }
+}
+
+fn handle_passthrough_press(
+    usage: u8,
+    held_passthrough: &mut Vec<(u8, u16)>,
+    device_id: Option<&str>,
+    emit: &(dyn Fn(Option<&str>, &[Output]) + Send + Sync),
+) {
+    if let Some(vk) = hid_usage_to_vk(usage) {
+        if !held_passthrough.iter().any(|&(u, _)| u == usage) {
+            held_passthrough.push((usage, vk));
+        }
+        emit(device_id, &[Output::KeyDown(vk)]);
     }
 }
 
@@ -448,123 +570,25 @@ pub fn spawn_winusb_reader(
     active_paths: Option<Arc<Mutex<HashSet<String>>>>,
     log_tx: mpsc::Sender<String>,
     emit: OutputEmitter,
-) -> std::thread::JoinHandle<()> {
+) -> Option<std::thread::JoinHandle<()>> {
     let active_key = info.interface_path.to_ascii_lowercase();
     if let Some(set) = &active_paths {
         if let Ok(mut guard) = set.lock() {
-            guard.insert(active_key.clone());
+            if !guard.insert(active_key.clone()) {
+                return None;
+            }
         }
     }
-    std::thread::spawn(move || {
+    Some(std::thread::spawn(move || {
         let _guard = ActivePathGuard {
             active: active_paths,
             key: active_key,
         };
         let vp = info.vid_pid_string();
-        let path_w: Vec<u16> = info
-            .interface_path
-            .encode_utf16()
-            .chain(std::iter::once(0))
-            .collect();
-
-        let handle = unsafe {
-            CreateFileW(
-                PCWSTR(path_w.as_ptr()),
-                GENERIC_READ.0 | GENERIC_WRITE.0,
-                FILE_SHARE_READ | FILE_SHARE_WRITE,
-                None,
-                OPEN_EXISTING,
-                FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OVERLAPPED,
-                None,
-            )
-        };
-        let handle = match handle {
-            Ok(h) => h,
-            Err(e) => {
-                let _ = log_tx.send(format!("[winusb] open failed VID:PID={vp}: {e}"));
-                return;
-            }
-        };
-
-        let mut winusb_handle = WINUSB_INTERFACE_HANDLE::default();
-        if let Err(e) = unsafe { WinUsb_Initialize(handle, &mut winusb_handle) } {
-            let _ = log_tx.send(format!("[winusb] init failed VID:PID={vp}: {e}"));
-            unsafe {
-                let _ = CloseHandle(handle);
-            }
-            return;
-        }
-
-        let mut iface_desc = USB_INTERFACE_DESCRIPTOR::default();
-        if let Err(e) = unsafe { WinUsb_QueryInterfaceSettings(winusb_handle, 0, &mut iface_desc) }
-        {
-            let _ = log_tx.send(format!("[winusb] query interface failed VID:PID={vp}: {e}"));
-            unsafe {
-                let _ = WinUsb_Free(winusb_handle);
-                let _ = CloseHandle(handle);
-            }
-            return;
-        }
-
-        if iface_desc.bInterfaceClass == 0x03
-            && iface_desc.bInterfaceSubClass == 0x01
-            && iface_desc.bInterfaceProtocol == 0x01
-        {
-            let setup = WINUSB_SETUP_PACKET {
-                RequestType: 0x21,
-                Request: 0x0B,
-                Value: 0,
-                Index: iface_desc.bInterfaceNumber as u16,
-                Length: 0,
-            };
-            let mut transferred = 0u32;
-            let _ = unsafe {
-                WinUsb_ControlTransfer(winusb_handle, setup, None, Some(&mut transferred), None)
-            };
-        }
-
-        let mut interrupt_in: Option<WINUSB_PIPE_INFORMATION> = None;
-        for ep in 0..iface_desc.bNumEndpoints {
-            let mut pipe = WINUSB_PIPE_INFORMATION::default();
-            if unsafe { WinUsb_QueryPipe(winusb_handle, 0, ep, &mut pipe) }.is_ok()
-                && pipe.PipeType == UsbdPipeTypeInterrupt
-                && (pipe.PipeId & 0x80 != 0)
-            {
-                interrupt_in = Some(pipe);
-                break;
-            }
-        }
-        let Some(pipe) = interrupt_in else {
-            let _ = log_tx.send(format!(
-                "[winusb] no interrupt IN pipe found VID:PID={vp} path={}",
-                info.interface_path
-            ));
-            unsafe {
-                let _ = WinUsb_Free(winusb_handle);
-                let _ = CloseHandle(handle);
-            }
+        let Some(session) = open_winusb_session(&info, &vp, &log_tx) else {
             return;
         };
-
-        let timeout = PIPE_TIMEOUT_MS;
-        if let Err(e) = unsafe {
-            WinUsb_SetPipePolicy(
-                winusb_handle,
-                pipe.PipeId,
-                PIPE_TRANSFER_TIMEOUT,
-                size_of::<u32>() as u32,
-                &timeout as *const u32 as *const c_void,
-            )
-        } {
-            let _ = log_tx.send(format!(
-                "[winusb] set pipe timeout failed VID:PID={vp}: {e}"
-            ));
-            unsafe {
-                let _ = WinUsb_Free(winusb_handle);
-                let _ = CloseHandle(handle);
-            }
-            return;
-        }
+        let pipe = session.pipe;
 
         let mode_label = match &mode {
             WinUsbMode::DebugOnly => "debug",
@@ -585,7 +609,7 @@ pub fn spawn_winusb_reader(
         let mut buf = vec![0u8; buf_len];
         let mut diff = HidReportDiff::new();
         let mut tracker = HeldKeyTracker::new();
-        let mut held_passthrough: Vec<u16> = Vec::new();
+        let mut held_passthrough: Vec<(u8, u16)> = Vec::new();
         let mut was_paused = false;
         let mut current_dev_id: Option<String> = None;
         let mut last_gen = match &mode {
@@ -659,7 +683,7 @@ pub fn spawn_winusb_reader(
             let mut transferred = 0u32;
             let res = unsafe {
                 WinUsb_ReadPipe(
-                    winusb_handle,
+                    session.winusb,
                     pipe.PipeId,
                     Some(&mut buf),
                     Some(&mut transferred),
@@ -667,7 +691,7 @@ pub fn spawn_winusb_reader(
                 )
             };
             if let Err(e) = res {
-                let code = win32_error_from(&e);
+                let code = WIN32_ERROR(crate::win32::win32_error_code(&e));
                 if code == ERROR_SEM_TIMEOUT {
                     let is_paused = paused.load(Ordering::SeqCst);
                     if is_paused && !was_paused {
@@ -776,14 +800,13 @@ pub fn spawn_winusb_reader(
                     _ => false,
                 };
                 let released_passthrough = if !is_down && remap_enabled {
-                    hid_usage_to_vk(usage)
-                        .and_then(|vk| {
-                            held_passthrough.iter().position(|&k| k == vk).map(|pos| {
-                                held_passthrough.remove(pos);
-                                emit(current_dev_id.as_deref(), &[Output::KeyUp(vk)]);
-                            })
-                        })
-                        .is_some()
+                    if let Some(pos) = held_passthrough.iter().position(|&(u, _)| u == usage) {
+                        let (_, vk) = held_passthrough.remove(pos);
+                        emit(current_dev_id.as_deref(), &[Output::KeyUp(vk)]);
+                        true
+                    } else {
+                        false
+                    }
                 } else {
                     false
                 };
@@ -816,12 +839,12 @@ pub fn spawn_winusb_reader(
                                         swallowed = true;
                                     }
                                 } else if is_down {
-                                    if let Some(vk) = hid_usage_to_vk(usage) {
-                                        if !held_passthrough.contains(&vk) {
-                                            held_passthrough.push(vk);
-                                        }
-                                        emit(None, &[Output::KeyDown(vk)]);
-                                    }
+                                    handle_passthrough_press(
+                                        usage,
+                                        &mut held_passthrough,
+                                        None,
+                                        emit.as_ref(),
+                                    );
                                 }
                             }
                         }
@@ -858,12 +881,12 @@ pub fn spawn_winusb_reader(
                                     {
                                         swallowed = true;
                                     } else if is_down {
-                                        if let Some(vk) = hid_usage_to_vk(usage) {
-                                            if !held_passthrough.contains(&vk) {
-                                                held_passthrough.push(vk);
-                                            }
-                                            emit(dev_id_ref, &[Output::KeyDown(vk)]);
-                                        }
+                                        handle_passthrough_press(
+                                            usage,
+                                            &mut held_passthrough,
+                                            dev_id_ref,
+                                            emit.as_ref(),
+                                        );
                                     }
                                 }
                                 ResolvedAction::Action(act) => {
@@ -898,12 +921,12 @@ pub fn spawn_winusb_reader(
                                         {
                                             swallowed = true;
                                         } else if is_down {
-                                            if let Some(vk) = hid_usage_to_vk(usage) {
-                                                if !held_passthrough.contains(&vk) {
-                                                    held_passthrough.push(vk);
-                                                }
-                                                emit(dev_id_ref, &[Output::KeyDown(vk)]);
-                                            }
+                                            handle_passthrough_press(
+                                                usage,
+                                                &mut held_passthrough,
+                                                dev_id_ref,
+                                                emit.as_ref(),
+                                            );
                                         }
                                     } else if current_dev_id.is_some()
                                         && usage == HID_USAGE_NUMLOCK
@@ -911,12 +934,12 @@ pub fn spawn_winusb_reader(
                                     {
                                         swallowed = true;
                                     } else if is_down {
-                                        if let Some(vk) = hid_usage_to_vk(usage) {
-                                            if !held_passthrough.contains(&vk) {
-                                                held_passthrough.push(vk);
-                                            }
-                                            emit(dev_id_ref, &[Output::KeyDown(vk)]);
-                                        }
+                                        handle_passthrough_press(
+                                            usage,
+                                            &mut held_passthrough,
+                                            dev_id_ref,
+                                            emit.as_ref(),
+                                        );
                                     }
                                 }
                             }
@@ -939,9 +962,5 @@ pub fn spawn_winusb_reader(
             current_dev_id.as_deref(),
             emit.as_ref(),
         );
-        unsafe {
-            let _ = WinUsb_Free(winusb_handle);
-            let _ = CloseHandle(handle);
-        }
-    })
+    }))
 }

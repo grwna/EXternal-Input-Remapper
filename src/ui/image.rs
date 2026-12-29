@@ -107,14 +107,15 @@ pub fn load_image_wic(path: &Path) -> Result<LoadedImage, String> {
             return Err(format!("CopyPixels failed: {e}"));
         }
 
-        // Pre-composite PBGRA pixels onto canvas background rgb(30, 32, 38)
+        // Pre-composite PBGRA pixels onto the shared canvas background
+        let (bg_r, bg_g, bg_b) = crate::ui::canvas::CANVAS_BG_RGB;
         for px in dst.as_chunks_mut::<4>().0 {
             let a = px[3] as u32;
             if a < 255 {
                 let inv_a = 255 - a;
-                px[0] = (px[0] as u32 + (38 * inv_a + 127) / 255).min(255) as u8;
-                px[1] = (px[1] as u32 + (32 * inv_a + 127) / 255).min(255) as u8;
-                px[2] = (px[2] as u32 + (30 * inv_a + 127) / 255).min(255) as u8;
+                px[0] = (px[0] as u32 + (bg_b as u32 * inv_a + 127) / 255).min(255) as u8;
+                px[1] = (px[1] as u32 + (bg_g as u32 * inv_a + 127) / 255).min(255) as u8;
+                px[2] = (px[2] as u32 + (bg_r as u32 * inv_a + 127) / 255).min(255) as u8;
                 px[3] = 255;
             }
         }

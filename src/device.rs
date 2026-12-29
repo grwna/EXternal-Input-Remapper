@@ -33,12 +33,6 @@ impl DeviceInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MatchKind {
-    Exact,
-    VidPidFallback,
-}
-
 // Extracts upper-cased VID and PID from an interface path
 pub fn parse_vid_pid(interface_path: &str) -> (Option<String>, Option<String>) {
     (
@@ -107,34 +101,6 @@ impl DeviceRegistry {
         let mut v: Vec<&DeviceInfo> = self.devices.values().collect();
         v.sort_by_key(|d| (d.kind as u8, d.hdevice));
         v
-    }
-
-    // Exact interface_path first, then VID+PID fallback
-    pub fn find(
-        &self,
-        interface_path: &str,
-        vid: Option<&str>,
-        pid: Option<&str>,
-    ) -> Option<(&DeviceInfo, MatchKind)> {
-        if let Some(d) = self
-            .devices
-            .values()
-            .find(|d| d.interface_path.eq_ignore_ascii_case(interface_path))
-        {
-            return Some((d, MatchKind::Exact));
-        }
-        let (vid, pid) = (vid?, pid?);
-        self.devices
-            .values()
-            .find(|d| {
-                d.vid
-                    .as_deref()
-                    .is_some_and(|v| v.eq_ignore_ascii_case(vid))
-                    && d.pid
-                        .as_deref()
-                        .is_some_and(|p| p.eq_ignore_ascii_case(pid))
-            })
-            .map(|d| (d, MatchKind::VidPidFallback))
     }
 
     pub fn hdevice_matches(&self, hdevice: isize, vid: &str, pid: &str) -> bool {
@@ -278,20 +244,6 @@ mod tests {
         );
         assert_eq!(parse_vid_pid_arg("zz:1"), None);
         assert_eq!(parse_vid_pid_arg("046d"), None);
-    }
-
-    #[test]
-    fn registry_exact_then_fallback() {
-        let mut r = DeviceRegistry::new();
-        r.insert(dev(1, KB));
-        let (d, k) = r.find(KB, None, None).unwrap();
-        assert_eq!((d.hdevice, k), (1, MatchKind::Exact));
-
-        let other = r"\\?\HID#VID_046D&PID_C31C#9&zzz&0&0000#{x}";
-        let (d, k) = r.find(other, Some("046d"), Some("c31c")).unwrap();
-        assert_eq!((d.hdevice, k), (1, MatchKind::VidPidFallback));
-        assert!(r.find(other, Some("0000"), Some("c31c")).is_none());
-        assert!(r.find(other, None, None).is_none());
     }
 
     #[test]

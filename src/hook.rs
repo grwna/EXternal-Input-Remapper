@@ -1,6 +1,6 @@
 use crate::config::{
-    is_startup_enabled, load_config, set_startup_enabled, AppConfig, ConfigDeviceKind, ConfigSaver,
-    ConfigSaverTrigger, ResolvedAction,
+    backup_config_file, is_startup_enabled, load_config, set_startup_enabled, AppConfig,
+    ConfigDeviceKind, ConfigSaver, ConfigSaverTrigger, ResolvedAction,
 };
 use crate::constants::*;
 use crate::device::{device_info_for, enumerate_devices, DeviceRegistry};
@@ -22,7 +22,9 @@ use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::thread;
 use std::time::Instant;
 use windows::core::{w, BOOL};
-use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    GetLastError, ERROR_INSUFFICIENT_BUFFER, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
 use windows::Win32::System::Console::SetConsoleCtrlHandler;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
@@ -88,6 +90,7 @@ struct Shared {
     update_prompt_open: AtomicBool,
     learn_target: Arc<RwLock<Option<LearnTarget>>>,
     detect_active: Arc<AtomicBool>,
+    winusb_scan_in_flight: Arc<AtomicBool>,
     active_winusb_paths: Arc<Mutex<HashSet<String>>>,
     winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
     detect_winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
@@ -327,14 +330,8 @@ impl Shared {
             list.retain(|h| !h.is_finished());
         }
         for dev in enumerate_winusb_devices() {
-            let key = dev.interface_path.to_ascii_lowercase();
-            let already_active = self
-                .active_winusb_paths
-                .lock()
-                .map(|s| s.contains(&key))
-                .unwrap_or(false);
-            if already_active {
-                continue;
+            if self.stop.load(Ordering::SeqCst) {
+                break;
             }
             let mode = if let Some((v, p)) = &self.options.remap {
                 if dev.matches_vid_pid(v, p) {
@@ -381,7 +378,7 @@ impl Shared {
             };
             if let Some(winusb_mode) = mode {
                 let is_detect = matches!(winusb_mode, WinUsbMode::DetectOnly { .. });
-                let handle = spawn_winusb_reader(
+                let Some(handle) = spawn_winusb_reader(
                     dev,
                     self.start,
                     Arc::clone(&self.stop),
@@ -391,7 +388,9 @@ impl Shared {
                     Some(Arc::clone(&self.active_winusb_paths)),
                     log_tx.clone(),
                     Arc::clone(&emit),
-                );
+                ) else {
+                    continue;
+                };
                 let target = if is_detect {
                     &self.detect_winusb_handles
                 } else {
@@ -777,12 +776,23 @@ fn resolve_mouse_live(
     hdevice: isize,
     trigger: InputTrigger,
 ) -> Option<(String, ResolvedAction)> {
-    let info = sh.registry.lock().ok()?.get(hdevice)?.clone();
-    let found = sh.app_config.read().ok()?.find_device_id(
+    let (info, connected_paths) = {
+        let reg = sh.registry.lock().ok()?;
+        let info = reg.get(hdevice)?.clone();
+        let paths: Vec<String> = reg
+            .sorted()
+            .into_iter()
+            .filter(|d| d.kind == crate::device::DeviceKind::Mouse)
+            .map(|d| d.interface_path.clone())
+            .collect();
+        (info, paths)
+    };
+    let found = sh.app_config.read().ok()?.find_device_id_with_presence(
         ConfigDeviceKind::Mouse,
         &info.interface_path,
         info.vid.as_deref(),
         info.pid.as_deref(),
+        |path| connected_paths.iter().any(|p| p.eq_ignore_ascii_case(path)),
     )?;
     let (dev_id, fallback_used) = found;
     if fallback_used {
@@ -805,6 +815,15 @@ fn resolve_mouse_live(
         .map(|cfg| cfg.resolve_action(&dev_id, trigger))
         .unwrap_or(ResolvedAction::PassThrough);
     Some((dev_id, resolved))
+}
+
+fn release_held_mouse_trigger(sh: &Shared, trigger: InputTrigger) -> Option<Vec<Output>> {
+    let mut tr = sh.tracker.lock().unwrap();
+    if tr.is_held(trigger) {
+        Some(tr.on_event(trigger, false, &Action::NoChange))
+    } else {
+        None
+    }
 }
 
 // Returns true when the hook should swallow the event
@@ -869,16 +888,10 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
     });
     if is_learn_target {
         if !ev.is_down {
-            let pending_outs = {
-                let mut tr = sh.tracker.lock().unwrap();
-                if tr.is_held(ev.trigger) {
-                    tr.on_event(ev.trigger, false, &Action::NoChange)
-                } else {
-                    Vec::new()
+            if let Some(pending_outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                if !pending_outs.is_empty() {
+                    send_outputs(sh, None, &pending_outs);
                 }
-            };
-            if !pending_outs.is_empty() {
-                send_outputs(sh, None, &pending_outs);
             }
         }
         return true;
@@ -889,9 +902,8 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
 
     if is_paused {
         if !ev.is_down {
-            let mut tr = sh.tracker.lock().unwrap();
-            if tr.is_held(ev.trigger) {
-                pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+            if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                pending_outs = outs;
                 swallow = true;
             }
         } else if has_toggle_pause {
@@ -925,13 +937,10 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
                     }
                 }
             }
-        } else if !ev.is_down {
-            if let Some(a) = &test_action {
-                let mut tr = sh.tracker.lock().unwrap();
-                if tr.is_held(ev.trigger) {
-                    pending_outs = tr.on_event(ev.trigger, false, a);
-                    swallow = true;
-                }
+        } else if !ev.is_down && test_action.is_some() {
+            if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                pending_outs = outs;
+                swallow = true;
             }
         }
     } else if live_mouse {
@@ -939,11 +948,10 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
             if let Some((dev_id, resolved)) = resolve_mouse_live(sh, h, ev.trigger) {
                 emit_dev_id = Some(dev_id);
                 match resolved {
-                    ResolvedAction::Action(Action::NoChange) => {
+                    ResolvedAction::Action(Action::NoChange) | ResolvedAction::PassThrough => {
                         if !ev.is_down {
-                            let mut tr = sh.tracker.lock().unwrap();
-                            if tr.is_held(ev.trigger) {
-                                pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+                            if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                                pending_outs = outs;
                                 swallow = true;
                             }
                         }
@@ -957,41 +965,28 @@ fn process(sh: &Shared, ev: HookEvent, detail: &str) -> bool {
                     }
                     ResolvedAction::SwallowUnmapped => {
                         if !ev.is_down {
-                            let mut tr = sh.tracker.lock().unwrap();
-                            if tr.is_held(ev.trigger) {
-                                pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+                            if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                                pending_outs = outs;
                             }
                         }
                         swallow = true;
                     }
-                    ResolvedAction::PassThrough => {
-                        if !ev.is_down {
-                            let mut tr = sh.tracker.lock().unwrap();
-                            if tr.is_held(ev.trigger) {
-                                pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
-                                swallow = true;
-                            }
-                        }
-                    }
                 }
             } else if !ev.is_down {
-                let mut tr = sh.tracker.lock().unwrap();
-                if tr.is_held(ev.trigger) {
-                    pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+                if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                    pending_outs = outs;
                     swallow = true;
                 }
             }
         } else if !ev.is_down {
-            let mut tr = sh.tracker.lock().unwrap();
-            if tr.is_held(ev.trigger) {
-                pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+            if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+                pending_outs = outs;
                 swallow = true;
             }
         }
     } else if tracked_release {
-        let mut tr = sh.tracker.lock().unwrap();
-        if tr.is_held(ev.trigger) {
-            pending_outs = tr.on_event(ev.trigger, false, &Action::NoChange);
+        if let Some(outs) = release_held_mouse_trigger(sh, ev.trigger) {
+            pending_outs = outs;
             swallow = true;
         }
     }
@@ -1094,27 +1089,49 @@ fn push_raw(sh: &Shared, hdevice: isize, trigger: InputTrigger, is_down: bool, d
 unsafe fn handle_wm_input(sh: &Shared, lparam: LPARAM) {
     let hdr = size_of::<RAWINPUTHEADER>() as u32;
     let handle = HRAWINPUT(lparam.0 as *mut c_void);
-    let mut size = 0u32;
-    if GetRawInputData(handle, RID_INPUT, None, &mut size, hdr) == u32::MAX || size == 0 {
-        return;
-    }
-    let mut buf = vec![
-        0u64;
-        (size as usize)
-            .max(size_of::<RAWINPUT>())
-            .div_ceil(size_of::<u64>())
-    ];
-    let r = GetRawInputData(
+    let mut stack_buf = [0u64; 16];
+    let mut size = std::mem::size_of_val(&stack_buf) as u32;
+    let mut r = GetRawInputData(
         handle,
         RID_INPUT,
-        Some(buf.as_mut_ptr() as *mut c_void),
+        Some(stack_buf.as_mut_ptr() as *mut c_void),
         &mut size,
         hdr,
     );
-    if r == u32::MAX || (r as usize) < size_of::<RAWINPUTHEADER>() {
+    let mut heap_buf: Vec<u64> = Vec::new();
+    let buf_ptr = if r != u32::MAX {
+        stack_buf.as_ptr() as *const u8
+    } else {
+        if GetLastError() != ERROR_INSUFFICIENT_BUFFER {
+            return;
+        }
+        let mut needed = 0u32;
+        if GetRawInputData(handle, RID_INPUT, None, &mut needed, hdr) == u32::MAX || needed == 0 {
+            return;
+        }
+        heap_buf.resize(
+            (needed as usize)
+                .max(size_of::<RAWINPUT>())
+                .div_ceil(size_of::<u64>()),
+            0,
+        );
+        size = (heap_buf.len() * size_of::<u64>()) as u32;
+        r = GetRawInputData(
+            handle,
+            RID_INPUT,
+            Some(heap_buf.as_mut_ptr() as *mut c_void),
+            &mut size,
+            hdr,
+        );
+        if r == u32::MAX {
+            return;
+        }
+        heap_buf.as_ptr() as *const u8
+    };
+    if (r as usize) < size_of::<RAWINPUTHEADER>() {
         return;
     }
-    let ri = &*(buf.as_ptr() as *const RAWINPUT);
+    let ri = &*(buf_ptr as *const RAWINPUT);
     if ri.header.hDevice.0.is_null() {
         return;
     }
@@ -1205,8 +1222,20 @@ unsafe extern "system" fn raw_wndproc(
         WM_DEVICECHANGE => {
             if wparam.0 == DBT_DEVNODES_CHANGED {
                 let sh = shared();
-                if !sh.stop.load(Ordering::SeqCst) {
-                    sh.spawn_matching_winusb_readers();
+                if !sh.stop.load(Ordering::SeqCst)
+                    && sh
+                        .winusb_scan_in_flight
+                        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+                        .is_ok()
+                {
+                    let in_flight = Arc::clone(&sh.winusb_scan_in_flight);
+                    thread::spawn(move || {
+                        let _guard = BusyFlagGuard::new(in_flight);
+                        let s = shared();
+                        if !s.stop.load(Ordering::SeqCst) {
+                            s.spawn_matching_winusb_readers();
+                        }
+                    });
                 }
             }
             LRESULT(1)
@@ -1215,7 +1244,7 @@ unsafe extern "system" fn raw_wndproc(
     }
 }
 
-fn raw_input_thread(ready: mpsc::Sender<Result<u32, String>>) {
+fn raw_input_thread(debug: bool, ready: mpsc::Sender<Result<u32, String>>) {
     unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let setup = || -> Result<HWND, String> {
@@ -1247,22 +1276,25 @@ fn raw_input_thread(ready: mpsc::Sender<Result<u32, String>>) {
             )
             .map_err(|e| e.to_string())?;
             let flags = RIDEV_INPUTSINK | RIDEV_DEVNOTIFY;
-            let devs = [
-                RAWINPUTDEVICE {
+            let mouse_dev = RAWINPUTDEVICE {
+                usUsagePage: 1,
+                usUsage: 2,
+                dwFlags: flags,
+                hwndTarget: hwnd,
+            };
+            if debug {
+                let kb_dev = RAWINPUTDEVICE {
                     usUsagePage: 1,
                     usUsage: 6,
                     dwFlags: flags,
                     hwndTarget: hwnd,
-                },
-                RAWINPUTDEVICE {
-                    usUsagePage: 1,
-                    usUsage: 2,
-                    dwFlags: flags,
-                    hwndTarget: hwnd,
-                },
-            ];
-            RegisterRawInputDevices(&devs, size_of::<RAWINPUTDEVICE>() as u32)
-                .map_err(|e| e.to_string())?;
+                };
+                RegisterRawInputDevices(&[kb_dev, mouse_dev], size_of::<RAWINPUTDEVICE>() as u32)
+                    .map_err(|e| e.to_string())?;
+            } else {
+                RegisterRawInputDevices(&[mouse_dev], size_of::<RAWINPUTDEVICE>() as u32)
+                    .map_err(|e| e.to_string())?;
+            }
             Ok(hwnd)
         };
         match setup() {
@@ -1297,19 +1329,26 @@ pub fn run(options: Config) -> Result<(), String> {
         .config_path
         .clone()
         .unwrap_or_else(crate::config::config_path);
-    let loaded = if live_config {
+    let (loaded, mut config_load_error) = if live_config {
         match load_config(&config_path) {
-            Ok(c) => c,
+            Ok(c) => (c, None),
             Err(e) => {
-                eprintln!(
-                    "[config] failed to load {}: {e}; using defaults",
-                    config_path.display()
-                );
-                AppConfig::default()
+                let bak = backup_config_file(&config_path);
+                let msg = match bak {
+                    Some(bak_path) => format!(
+                        "Failed to load config:\n{e}\n\nA backup was saved to:\n{}\n\nDefault settings are active.",
+                        bak_path.display()
+                    ),
+                    None => format!(
+                        "Failed to load config:\n{e}\n\nFailed to create a backup copy.\n\nDefault settings are active."
+                    ),
+                };
+                eprintln!("[config] {msg}");
+                (AppConfig::default(), Some(msg))
             }
         }
     } else {
-        AppConfig::default()
+        (AppConfig::default(), None)
     };
 
     let has_mouse = loaded
@@ -1368,6 +1407,7 @@ pub fn run(options: Config) -> Result<(), String> {
         update_prompt_open: AtomicBool::new(false),
         learn_target: Arc::new(RwLock::new(None)),
         detect_active: Arc::new(AtomicBool::new(false)),
+        winusb_scan_in_flight: Arc::new(AtomicBool::new(false)),
         active_winusb_paths: Arc::new(Mutex::new(HashSet::new())),
         winusb_handles: Mutex::new(Vec::new()),
         detect_winusb_handles: Mutex::new(Vec::new()),
@@ -1400,6 +1440,9 @@ pub fn run(options: Config) -> Result<(), String> {
                     if let Some(notice) = crate::config::take_fallback_notice() {
                         tray.show_balloon("Storage Location Notice", &notice);
                     }
+                    if let Some(err) = config_load_error.take() {
+                        tray.show_balloon("Config Load Error", &err);
+                    }
                 }
                 if let Ok(mut guard) = sh.tray.lock() {
                     *guard = Some(tray);
@@ -1414,6 +1457,7 @@ pub fn run(options: Config) -> Result<(), String> {
                 config: Arc::clone(&sh.app_config),
                 config_path: sh.config_path.clone(),
                 config_saver,
+                config_load_error,
                 paused: Arc::clone(&sh.paused),
                 ui_bypass_lr_mouse: Arc::clone(&sh.ui_bypass_lr_mouse),
                 ui_capture_events: Arc::clone(&sh.ui_capture_events),
@@ -1484,7 +1528,8 @@ pub fn run(options: Config) -> Result<(), String> {
     }
 
     let (tx, rx) = mpsc::channel();
-    let raw_handle = thread::spawn(move || raw_input_thread(tx));
+    let raw_debug = sh.options.debug;
+    let raw_handle = thread::spawn(move || raw_input_thread(raw_debug, tx));
     let raw_tid = match rx.recv() {
         Ok(Ok(tid)) => tid,
         Ok(Err(e)) => {

@@ -12,4 +12,6 @@ pub mod hook;
 #[cfg(windows)]
 pub mod tray;
 #[cfg(windows)]
+pub(crate) mod win32;
+#[cfg(windows)]
 pub mod winusb;

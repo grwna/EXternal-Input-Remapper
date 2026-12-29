@@ -135,29 +135,6 @@ impl HidReportDiff {
         self.prev_keys = curr_keys;
         events
     }
-
-    // Computes (hid_usage, is_down) transitions without normalization
-    pub fn update(&mut self, buf: &[u8]) -> Vec<(u8, bool)> {
-        self.update_with_normalization(buf, false, &[])
-    }
-
-    // Alias for update kept for existing callers and tests
-    pub fn diff(&mut self, buf: &[u8]) -> Vec<(u8, bool)> {
-        self.update(buf)
-    }
-
-    // Returns all currently held usages and clears tracked state
-    pub fn release_all(&mut self) -> Vec<u8> {
-        let mut released = Vec::new();
-        for bit in 0..8u8 {
-            if self.prev_mods & (1 << bit) != 0 {
-                released.push(0xE0 + bit);
-            }
-        }
-        released.append(&mut self.prev_keys);
-        self.prev_mods = 0;
-        released
-    }
 }
 
 // Maps USB HID Keyboard/Keypad Usage IDs to Windows Set 1 KeyTrigger values
@@ -385,15 +362,23 @@ mod tests {
     #[test]
     fn boot_report_press_release_and_multi_key() {
         let mut d = HidReportDiff::new();
-        assert_eq!(d.diff(&[0, 0, 0x04, 0, 0, 0, 0, 0]), vec![(0x04, true)]);
-        assert!(d.diff(&[0, 0, 0x04, 0, 0, 0, 0, 0]).is_empty());
-        assert_eq!(d.diff(&[0, 0, 0x04, 0x05, 0, 0, 0, 0]), vec![(0x05, true)]);
         assert_eq!(
-            d.diff(&[0, 0, 0x05, 0x06, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0, 0, 0x04, 0, 0, 0, 0, 0], false, &[]),
+            vec![(0x04, true)]
+        );
+        assert!(d
+            .update_with_normalization(&[0, 0, 0x04, 0, 0, 0, 0, 0], false, &[])
+            .is_empty());
+        assert_eq!(
+            d.update_with_normalization(&[0, 0, 0x04, 0x05, 0, 0, 0, 0], false, &[]),
+            vec![(0x05, true)]
+        );
+        assert_eq!(
+            d.update_with_normalization(&[0, 0, 0x05, 0x06, 0, 0, 0, 0], false, &[]),
             vec![(0x04, false), (0x06, true)]
         );
         assert_eq!(
-            d.diff(&[0, 0, 0, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0, 0, 0, 0, 0, 0, 0, 0], false, &[]),
             vec![(0x05, false), (0x06, false)]
         );
     }
@@ -402,30 +387,31 @@ mod tests {
     fn boot_report_modifiers() {
         let mut d = HidReportDiff::new();
         assert_eq!(
-            d.diff(&[0b0000_0011, 0, 0x16, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0b0000_0011, 0, 0x16, 0, 0, 0, 0, 0], false, &[]),
             vec![(0xE0, true), (0xE1, true), (0x16, true)]
         );
         assert_eq!(
-            d.diff(&[0b0000_0010, 0, 0x16, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0b0000_0010, 0, 0x16, 0, 0, 0, 0, 0], false, &[]),
             vec![(0xE0, false)]
         );
-        assert_eq!(d.release_all(), vec![0xE1, 0x16]);
-        assert!(d.release_all().is_empty());
     }
 
     #[test]
     fn ignores_rollover_error_frame() {
         let mut d = HidReportDiff::new();
         assert_eq!(
-            d.diff(&[0x01, 0, 0x04, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0x01, 0, 0x04, 0, 0, 0, 0, 0], false, &[]),
             vec![(0xE0, true), (0x04, true)]
         );
         assert!(d
-            .diff(&[0x00, 0, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01])
+            .update_with_normalization(&[0x00, 0, 0x01, 0x01, 0x01, 0x01, 0x01, 0x01], false, &[])
             .is_empty());
-        assert_eq!(d.diff(&[0x01, 0, 0x04, 0, 0, 0, 0, 0]), Vec::new());
         assert_eq!(
-            d.diff(&[0x00, 0, 0, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0x01, 0, 0x04, 0, 0, 0, 0, 0], false, &[]),
+            Vec::new()
+        );
+        assert_eq!(
+            d.update_with_normalization(&[0x00, 0, 0, 0, 0, 0, 0, 0], false, &[]),
             vec![(0xE0, false), (0x04, false)]
         );
     }
@@ -434,11 +420,15 @@ mod tests {
     fn handles_nine_byte_report_id() {
         let mut d = HidReportDiff::new();
         assert_eq!(
-            d.diff(&[0x01, 0x02, 0x00, 0x58, 0, 0, 0, 0, 0]),
+            d.update_with_normalization(&[0x01, 0x02, 0x00, 0x58, 0, 0, 0, 0, 0], false, &[]),
             vec![(0xE1, true), (0x58, true)]
         );
-        assert!(d.diff(&[0x01, 0x02, 0xFF, 0x58, 0, 0, 0, 0, 0]).is_empty());
-        assert!(d.diff(&[0x01, 0x02]).is_empty());
+        assert!(d
+            .update_with_normalization(&[0x01, 0x02, 0xFF, 0x58, 0, 0, 0, 0, 0], false, &[])
+            .is_empty());
+        assert!(d
+            .update_with_normalization(&[0x01, 0x02], false, &[])
+            .is_empty());
     }
 
     #[test]
