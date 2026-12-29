@@ -1,4 +1,4 @@
-use crate::win32::{wide, ComGuard};
+use crate::win32::{load_app_icon, wide, ComGuard, IDI_APP_ICON, IDI_TRAY_ICON};
 use std::cell::RefCell;
 use std::mem::size_of;
 use std::path::Path;
@@ -14,12 +14,12 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetWindowLongPtrW,
-    LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW,
-    SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage,
-    GWLP_USERDATA, IDI_APPLICATION, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR,
-    MF_STRING, MF_UNCHECKED, MSG, SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY,
-    TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK,
-    WM_NULL, WM_RBUTTONUP, WNDCLASSW, WS_OVERLAPPEDWINDOW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow,
+    SetMenuDefaultItem, SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, GWLP_USERDATA,
+    MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG,
+    SW_SHOWNORMAL, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    WINDOW_EX_STYLE, WM_APP, WM_CONTEXTMENU, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSW,
+    WS_OVERLAPPEDWINDOW,
 };
 
 pub const TRAY_WINDOW_CLASS: &str = "ExirTrayWindow";
@@ -204,9 +204,7 @@ unsafe fn add_tray_icon(hwnd: HWND, tooltip: &str) {
     let mut nid = base_nid(hwnd);
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_APP_TRAY_CALLBACK;
-    if let Ok(icon) = LoadIconW(None, IDI_APPLICATION) {
-        nid.hIcon = icon;
-    }
+    nid.hIcon = load_app_icon(None, IDI_TRAY_ICON, true);
     copy_utf16_fixed(&mut nid.szTip, tooltip);
     let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 }
@@ -409,7 +407,7 @@ fn tray_thread(
         let wc = WNDCLASSW {
             lpfnWndProc: Some(tray_wndproc),
             hInstance: hinst.into(),
-            hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+            hIcon: load_app_icon(Some(hinst.into()), IDI_APP_ICON, false),
             lpszClassName: PCWSTR(class_w.as_ptr()),
             ..Default::default()
         };

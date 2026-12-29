@@ -59,7 +59,7 @@ mod app {
     };
     use crate::ui::image::{copy_image_to_assets, load_image_wic};
     use crate::updater::{spawn_relaunch, InstallOutcome, ReleaseInfo};
-    use crate::win32::{wide, ComGuard};
+    use crate::win32::{load_app_icon, wide, ComGuard, IDI_APP_ICON};
     use std::cell::{Cell, RefCell};
     use std::collections::{BTreeMap, HashSet, VecDeque};
     use std::mem::size_of;
@@ -91,20 +91,20 @@ mod app {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
         GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsDialogMessageW, IsWindow,
-        LoadCursorW, LoadIconW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW,
-        SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
-        ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX,
-        BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-        CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY,
-        GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES, LBN_SELCHANGE,
-        LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL,
-        LB_GETTOPINDEX, LB_INSERTSTRING, LB_RESETCONTENT, LB_SETCURSEL, LB_SETTOPINDEX,
-        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MSG,
-        SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE,
-        WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY,
-        WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETREDRAW, WM_SIZE,
-        WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW,
-        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+        TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
+        CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL,
+        CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG,
+        ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+        LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL, LB_GETTOPINDEX, LB_INSERTSTRING,
+        LB_RESETCONTENT, LB_SETCURSEL, LB_SETTOPINDEX, MB_DEFBUTTON2, MB_ICONINFORMATION,
+        MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE,
+        SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP,
+        WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN,
+        WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW,
+        WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
+        WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
@@ -3396,12 +3396,14 @@ mod app {
             }
             register_dialog_class(hinst);
 
+            let icon_big = load_app_icon(Some(hinst), IDI_APP_ICON, false);
+            let icon_small = load_app_icon(Some(hinst), IDI_APP_ICON, true);
             let class_w = wide(MAIN_CLASS);
             let wc = WNDCLASSW {
                 style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(main_wndproc),
                 hInstance: hinst,
-                hIcon: LoadIconW(None, IDI_APPLICATION).unwrap_or_default(),
+                hIcon: icon_big,
                 hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
                 hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
                 lpszClassName: PCWSTR(class_w.as_ptr()),
@@ -3429,6 +3431,18 @@ mod app {
                     return;
                 }
             };
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_BIG as usize)),
+                Some(LPARAM(icon_big.0 as isize)),
+            );
+            let _ = SendMessageW(
+                hwnd,
+                WM_SETICON,
+                Some(WPARAM(ICON_SMALL as usize)),
+                Some(LPARAM(icon_small.0 as isize)),
+            );
 
             let font = create_ui_font();
             let state_slot: Rc<RefCell<Option<Rc<RefCell<MainState>>>>> =

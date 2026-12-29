@@ -5,7 +5,7 @@ use crate::config::{
 use crate::device::{enumerate_devices, DeviceKind};
 use crate::input::{InputTrigger, MouseTrigger};
 use crate::ui::UiBridge;
-use crate::win32::wide;
+use crate::win32::{load_app_icon, wide, IDI_APP_ICON};
 use crate::winusb::enumerate_winusb_devices;
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -89,6 +89,7 @@ pub fn register_dialog_class(hinst: HINSTANCE) {
         let wc = WNDCLASSW {
             lpfnWndProc: Some(dlg_wndproc),
             hInstance: hinst,
+            hIcon: load_app_icon(Some(hinst), IDI_APP_ICON, true),
             hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
             hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
             lpszClassName: PCWSTR(cls.as_ptr()),
