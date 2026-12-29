@@ -44,4 +44,6 @@ Run the full check suite manually at any time:
 tools/check.sh all
 ```
 
+`tools/check.sh` defaults `CHECK_TARGET` to `x86_64-pc-windows-gnu`. On native Windows with MSVC (without the GNU target/MinGW installed), set `CHECK_TARGET=x86_64-pc-windows-msvc` when running `tools/check.sh all` or pushing with `.githooks/pre-push` enabled.
+
 On WSL2, the built Windows binary lands at `target/x86_64-pc-windows-gnu/release/exir.exe`.

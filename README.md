@@ -20,10 +20,10 @@ Native Windows 10/11 input remapper in Rust. Remaps external USB keyboards/numpa
 
 ## Quick start
 
-1. Download `exir-<version>-x86_64-windows.exe` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/grwna/EXternal-Input-Remapper/releases).
+1. Download `exir-<tag>-x86_64-windows.exe` (for example `exir-v0.1.0-x86_64-windows.exe`) and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/grwna/EXternal-Input-Remapper/releases).
 2. *(Optional)* Verify the checksum in PowerShell and compare the output against `SHA256SUMS.txt`:
    ```powershell
-   Get-FileHash .\exir-<version>-x86_64-windows.exe -Algorithm SHA256
+   Get-FileHash .\exir-<tag>-x86_64-windows.exe -Algorithm SHA256
    ```
 3. Put the `.exe` in its own folder (for example `D:\Tools\EXIR\`) so `config.toml` and `assets/` stay next to the app, then run it.
 4. To isolate an external USB keyboard/numpad, bind its keyboard USB interface to `WinUSB` once using Zadig (requires Administrator rights; double-check the USB ID and interface so you do not swap your primary keyboard). Mice need no driver setup. See [docs/manual.md](docs/manual.md) for step-by-step instructions.
@@ -36,7 +36,7 @@ Run in a POSIX shell (WSL, Git Bash, or Linux):
 tools/check.sh all
 ```
 
-See [docs/development.md](docs/development.md) for Linux cross-compile and Windows MSVC setup.
+On native Windows with MSVC (without MinGW/GNU), pass `CHECK_TARGET=x86_64-pc-windows-msvc tools/check.sh all`. See [docs/development.md](docs/development.md) for Linux cross-compile and Windows MSVC setup.
 
 ## Documentation
 

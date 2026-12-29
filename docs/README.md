@@ -4,7 +4,7 @@
 
 | Guide | Purpose |
 |---|---|
-| [User manual](manual.md) | Setup, Zadig `WinUSB` binding, UI guide, updates, CLI flags, and `config.toml` reference |
+| [User manual](manual.md) | Setup, Zadig `WinUSB` binding, UI guide, updates, CLI flags, and `config.toml` options |
 | [Changelog](../CHANGELOG.md) | Release history and notable user-visible changes |
 | [Security](security.md) | Anti-cheat posture, update verification, UIPI, safety nets, and vulnerability reporting |
 
