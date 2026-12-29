@@ -23,16 +23,21 @@ To undo this later: open **Device Manager -> Universal Serial Bus devices**, rig
 Put `input-remapper.exe` in its own folder (such as `D:\Tools\input-remapper\`) and launch it.
 
 1. **Add a device:** Click **Detect Device**, then press a key on a `WinUSB` keyboard or click a mouse button (or pick from the list). Use **Rename** to give it a readable name.
-2. **Load a device photo (optional):** Click **Load Image** and pick a PNG, BMP, or JPG. The file is copied into `assets/`. Use `-`, `Fit`, `+`, `Ctrl + Wheel`, or trackpad pinch to zoom.
-3. **Draw buttons:** Click **Edit Layout** (changes to **Done Editing**). Drag empty space to draw a button outline, drag the center to move, drag edges or corners to resize, and press `Delete` to remove a selected box. Click **Done Editing** when finished.
-4. **Bind physical inputs:** Select a box, click **Learn**, and press the physical key or mouse button on that device. `NumLock` on `WinUSB` keyboards can be mapped like any other key; if left unmapped or `NoChange`, it is swallowed so your primary keyboard's `NumLock` state never changes.
+2. **Add bindings (no image required):**
+   - Devices without an image open directly in **List View**.
+   - Click **Add Bindings** (changes to **Finish Adding**), then press every physical key or mouse button on that device that you want to remap—each unique trigger is appended to the list immediately and auto-placed on a grid for **Image View** later. Click **Finish Adding** (or press `Esc`) when done.
+   - Click **Remove Binding** (or press `Delete` in Image View) to remove the selected binding.
+3. **Optional device photo (`Image View`):**
+   - Click **Load Image** to attach a PNG, BMP, or JPG photo (copied into `assets/`) and switch to **Image View**—or click **Image View / List View** at any time to toggle between the two views.
+   - In **Image View**, use `-`, `Fit`, `+`, `Ctrl + Wheel`, or trackpad pinch to zoom, and click **Edit Layout** (changes to **Done Editing**) to drag/resize transparent button outlines over your photo or draw new boxes.
+4. **Rebind a trigger:** Select a binding and click **Learn** to replace its bound physical key or mouse button. `NumLock` on `WinUSB` keyboards can be mapped like any other key; if left unmapped or `NoChange`, it is swallowed so your primary keyboard's `NumLock` state never changes.
 5. **Choose an action:**
    - `NoChange`: pass through the original key/button.
    - `Key / Chord`: click **Record** (`Esc` cancels) or pick from the **Key** dropdown (includes `F13`-`F24`), and optionally check `Ctrl`, `Shift`, `Alt`, or `Win`.
    - `ProfileSwitch`: `NextProfile`, `PrevProfile`, `DirectProfile`, or `TogglePause` (targets the same device by default, or another configured device).
-   - `ShellCommand`: run a local executable, script, or file asynchronously without blocking input.
+   - `ShellCommand`: run a local executable, `.ps1` PowerShell script, batch file, or document asynchronously without blocking input.
 6. Click **Save Button**, then **Apply**.
-7. **Profiles:** Manage independent profiles per device in the left pane (`Add`, `Copy`, `Rename`, `Remove`, `Up`, `Down`).
+7. **Profiles:** Manage independent profiles per device in the left pane (`Add`, `Copy`, `Rename`, `Remove`, `Up`, `Down`). Renaming a profile automatically updates any `DirectProfile` buttons targeting it.
 8. **Close:** Hides the window to the system tray. To quit completely, right-click the tray icon and click **Exit**.
 
 Tip: To give every numpad key its own unique shortcut assignable in OBS, Discord, or games without colliding with normal typing, map keys to `F13`-`F24` (or `Ctrl/Shift/Alt + F13..F24`).
@@ -67,7 +72,7 @@ to_usage = 0x5B  # KP_3
 
 ## Data Storage & Settings
 
-By default, `config.toml` and `assets/` are stored next to `input-remapper.exe` (portable mode). If that folder is read-only (for example `C:\Program Files\`), the app shows a **Storage Location Notice** and stores data in `%APPDATA%\input-remapper\`.
+By default, `config.toml` and `assets/` are stored next to `input-remapper.exe` (portable mode). If that folder is read-only (for example `C:\Program Files\`), the app shows a **Storage Location Notice** and stores data in `%APPDATA%\input-remapper\`. If `config.toml` fails to parse on startup, the app backs it up to `config.toml.bak` and warns you so your file is never silently overwritten.
 
 In **Settings** you can:
 - Toggle **Run at startup (`--minimized`)** via `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.

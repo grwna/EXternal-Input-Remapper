@@ -5,11 +5,12 @@
 Platform-independent logic is unit-tested via `cargo test --locked`:
 - `src/input.rs` — `HeldKeyTracker` hold-through/repeat/reverse-release, fire-once orphan-up suppression, `NumLock`/`Pause` normalization, `CorrelationBuffer` matching/expiry, mouse message decoding.
 - `src/hid.rs` — 8-byte and 9-byte USB HID boot report diffing, `canonicalize_numpad` and `hid_aliases` normalization, modifier bitmasks, rollover ignore, Usage ID to scancode/VK/name mapping.
-- `src/device.rs` — `VID`/`PID` parsing, exact path + `VID:PID` fallback registry, hot-plug tracking.
-- `src/config.rs` — TOML round-trip (including `canonicalize_numpad`, `hid_aliases`, `check_updates`), atomic save/replace, coalescing `ConfigSaver`, profile cycling, `swallow_unmapped`, portable-first + AppData fallback notice, `clear_app_data`.
-- `src/updater.rs` — strict semver comparison, GitHub Release JSON parsing, trusted HTTPS URL and asset filename validation, pure-Rust SHA-256 against NIST vectors, and `SHA256SUMS.txt` verification.
-- `src/worker.rs` — async worker submit and clean shutdown.
-- `src/ui/canvas_math.rs` & `src/ui/mod.rs` — aspect-fit, zoom clamping, normalized/pixel round-trip, hit-testing, drag-resize clamping, label formatting, Learn target matching.
+- `src/device.rs` — `VID`/`PID` parsing, CLI arg parsing, and hot-plug handle registry.
+- `src/config.rs` — TOML round-trip (including `canonicalize_numpad`, `hid_aliases`, `check_updates`), atomic save/replace, unreadable config backup, coalescing `ConfigSaver`, presence-aware `VID:PID` fallback, profile cycling & `DirectProfile` rename propagation, `swallow_unmapped`, portable-first + AppData fallback notice, `clear_app_data`.
+- `src/updater.rs` — strict semver comparison, GitHub Release JSON parsing, trusted HTTPS URL and asset filename validation, streaming SHA-256 against NIST and block-boundary vectors, and `SHA256SUMS.txt` verification.
+- `src/worker.rs` — async worker submit/shutdown, `.ps1` PowerShell invocation, `ShellExecuteW` routing, and quoted command-line building.
+- `src/ui/canvas_math.rs` & `src/ui/mod.rs` — aspect-fit, zoom clamping, auto-grid placement, normalized/pixel round-trip, hit-testing, drag-resize clamping, label formatting, Learn target matching.
+- `tools/test_release_notes.py` — `python3 -m unittest discover -s tools -p 'test_*.py'` verifying changelog extraction and verification-block assembly in `tools/release_notes.py`.
 
 ## CI coverage
 
@@ -22,7 +23,7 @@ Platform-independent logic is unit-tested via `cargo test --locked`:
 Win32 hooks, `WinUSB` hardware reads, WIC rendering, and tray interactions cannot run in headless Linux CI. Before cutting a release, verify on Windows 10/11:
 
 1. **Launch & storage:** Double-click `input-remapper.exe` (no console window); check **Settings** shows `Data folder (Portable): ...`; verify single-instance refocuses the window on second launch; verify `--console` and `--console --debug-input`.
-2. **Visual mapper:** Load a PNG/BMP/JPG image, test `-`/`Fit`/`+` and trackpad pinch zoom, toggle **Edit Layout** -> **Done Editing**, draw/move/resize/delete transparent outline boxes.
+2. **List View, Add Bindings & Image View:** On a device without an image, verify it opens in **List View**; click **Add Bindings**, tap several keys/buttons, click **Finish Adding**, verify live `[PRESSED]` feedback and **Remove Binding**; then **Load Image**, toggle **List View / Image View**, test `-`/`Fit`/`+` and trackpad pinch zoom, and toggle **Edit Layout** -> **Done Editing** to move/resize boxes.
 3. **`WinUSB` keyboard:** Detect device, **Learn** keys including `NumLock`, verify live green outline highlight, test **Ignore NumLock (Numpad)** (`canonicalize_numpad`) and `hid_aliases`, test `Key / Chord` hold-through + `F13`-`F24`, `ShellCommand`, `Swallow Unmapped`, unplug/replug reconnect, and confirm the primary keyboard's numpad and `NumLock` stay untouched.
 4. **Mouse:** Detect mouse, **Learn** `XButton1`/`XButton2`, remap to `Enter`, confirm no Browser Back leak on mouse-up, confirm `Left`/`Right` click warning and automatic UI bypass.
 5. **Profiles, tray, pause, Clear Data, updates:** Add/copy/rename/reorder/remove profiles, test `NextProfile` and `TogglePause` (including unpausing while paused), test `Ctrl+Alt+Shift+F12`, test tray menu + **Run at Startup** + **Clear Data...**, and verify **Check for Updates** (Settings & tray) plus toggling **Check for updates on startup**.

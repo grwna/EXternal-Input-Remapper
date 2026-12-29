@@ -24,18 +24,19 @@ Two separate input paths run side by side:
 | `src/constants.rs` | App name, version, GitHub repo slug, correlation timeout, VK/scancode constants |
 | `src/input.rs` | Triggers, `Action` enum, `HeldKeyTracker` (hold-through & reverse release), `CorrelationBuffer` |
 | `src/hid.rs` | USB HID boot report normalization (`canonicalize_numpad`, `hid_aliases`), differ, and Usage ID <-> scancode/VK tables |
-| `src/device.rs` | Raw Input enumeration, `VID`/`PID` parsing, exact path + `VID:PID` fallback registry |
+| `src/device.rs` | Raw Input enumeration, `VID`/`PID` parsing, and connected `hDevice` registry |
+| `src/win32.rs` | Shared Win32 helpers (`ComGuard`, UTF-16 `wide`, `win32_error_code`) |
 | `src/winusb.rs` | SetupAPI `WinUSB` enumeration and per-device USB HID reader threads |
-| `src/hook.rs` | Raw Input thread, `WH_KEYBOARD_LL` / `WH_MOUSE_LL`, `SendInput` emitter, hot-plug reconnect |
-| `src/config.rs` | `config.toml` schema, portable-first + AppData fallback resolver, coalescing atomic saver, startup registry, Clear Data |
-| `src/worker.rs` | Background thread executing `ShellCommand` via `CreateProcessW` / COM-initialized `ShellExecuteW` |
-| `src/updater.rs` | Native `WinHTTP` GitHub Releases checker, HTTPS/host-allowlist downloader, pure-Rust SHA-256 verifier, atomic `.old`/`.new` binary swap |
+| `src/hook.rs` | Raw Input thread, `WH_KEYBOARD_LL` / `WH_MOUSE_LL`, `SendInput` emitter, async hot-plug reconnect |
+| `src/config.rs` | `config.toml` schema, portable-first + AppData fallback resolver, backup on parse error, coalescing atomic saver, startup registry, Clear Data |
+| `src/worker.rs` | Background thread executing `ShellCommand` via `CreateProcessW` (including `.ps1` via PowerShell) / COM-initialized `ShellExecuteW` |
+| `src/updater.rs` | Native `WinHTTP` GitHub Releases checker, HTTPS/host-allowlist downloader, streaming SHA-256 verifier, atomic `.old`/`.new` binary swap |
 | `src/tray.rs` | Native `Shell_NotifyIconW` icon, async command queue, context menu, `WM_TASKBARCREATED` recovery |
-| `src/ui/canvas_math.rs` | Pure geometry: aspect-fit, zoom scaling, normalized/pixel conversion, hit-testing, short labels |
+| `src/ui/canvas_math.rs` | Pure geometry: aspect-fit, zoom scaling, auto-grid layout, normalized/pixel conversion, hit-testing, short labels |
 | `src/ui/image.rs` | WIC PNG/BMP/JPG loader (pre-composited PBGRA DIB) and asset copying |
 | `src/ui/canvas.rs` | Double-buffered GDI visual mapper control (`InputRemapperCanvas`) |
-| `src/ui/dialogs.rs` | Modal text prompt, Settings, and Detect Device dialogs |
-| `src/ui/mod.rs` | Dedicated STA thread hosting the three-pane `InputRemapperMain` window |
+| `src/ui/dialogs.rs` | Modal text prompt, Settings, and Detect Device dialogs (monitor work-area centered) |
+| `src/ui/mod.rs` | Dedicated STA thread hosting the three-pane `InputRemapperMain` window (List View / Image View + batch Add Bindings) |
 | `src/main.rs` | CLI parsing, `AttachConsole`/`AllocConsole`, single-instance mutex |
 
 ## Threading Rules

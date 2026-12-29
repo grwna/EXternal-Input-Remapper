@@ -23,6 +23,8 @@ Pushing a `v*` tag triggers `.github/workflows/release.yml`:
 
 ## Local packaging dry run
 
+The tag (without leading `v`) must match `version` in `Cargo.toml`:
+
 ```sh
-tools/package_release.sh --tag v0.1.0-test
+tools/package_release.sh --tag v0.1.0
 ```
