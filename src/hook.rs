@@ -91,6 +91,7 @@ struct Shared {
     learn_target: Arc<RwLock<Option<LearnTarget>>>,
     detect_active: Arc<AtomicBool>,
     winusb_scan_in_flight: Arc<AtomicBool>,
+    winusb_scan_pending: AtomicBool,
     active_winusb_paths: Arc<Mutex<HashSet<String>>>,
     winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
     detect_winusb_handles: Mutex<Vec<thread::JoinHandle<()>>>,
@@ -1222,20 +1223,42 @@ unsafe extern "system" fn raw_wndproc(
         WM_DEVICECHANGE => {
             if wparam.0 == DBT_DEVNODES_CHANGED {
                 let sh = shared();
-                if !sh.stop.load(Ordering::SeqCst)
-                    && sh
+                if !sh.stop.load(Ordering::SeqCst) {
+                    sh.winusb_scan_pending.store(true, Ordering::SeqCst);
+                    if sh
                         .winusb_scan_in_flight
                         .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
                         .is_ok()
-                {
-                    let in_flight = Arc::clone(&sh.winusb_scan_in_flight);
-                    thread::spawn(move || {
-                        let _guard = BusyFlagGuard::new(in_flight);
-                        let s = shared();
-                        if !s.stop.load(Ordering::SeqCst) {
-                            s.spawn_matching_winusb_readers();
-                        }
-                    });
+                    {
+                        let in_flight = Arc::clone(&sh.winusb_scan_in_flight);
+                        thread::spawn(move || {
+                            let mut guard = BusyFlagGuard::new(in_flight);
+                            let s = shared();
+                            loop {
+                                while s.winusb_scan_pending.swap(false, Ordering::SeqCst) {
+                                    if s.stop.load(Ordering::SeqCst) {
+                                        return;
+                                    }
+                                    s.spawn_matching_winusb_readers();
+                                }
+                                s.winusb_scan_in_flight.store(false, Ordering::SeqCst);
+                                if s.stop.load(Ordering::SeqCst)
+                                    || !s.winusb_scan_pending.load(Ordering::SeqCst)
+                                    || s.winusb_scan_in_flight
+                                        .compare_exchange(
+                                            false,
+                                            true,
+                                            Ordering::SeqCst,
+                                            Ordering::SeqCst,
+                                        )
+                                        .is_err()
+                                {
+                                    guard.disarm();
+                                    break;
+                                }
+                            }
+                        });
+                    }
                 }
             }
             LRESULT(1)
@@ -1408,6 +1431,7 @@ pub fn run(options: Config) -> Result<(), String> {
         learn_target: Arc::new(RwLock::new(None)),
         detect_active: Arc::new(AtomicBool::new(false)),
         winusb_scan_in_flight: Arc::new(AtomicBool::new(false)),
+        winusb_scan_pending: AtomicBool::new(false),
         active_winusb_paths: Arc::new(Mutex::new(HashSet::new())),
         winusb_handles: Mutex::new(Vec::new()),
         detect_winusb_handles: Mutex::new(Vec::new()),

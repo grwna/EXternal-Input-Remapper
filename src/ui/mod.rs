@@ -50,7 +50,9 @@ mod app {
     use crate::constants::{VK_CONTROL, VK_MENU, VK_SHIFT};
     use crate::input::{Action, InputTrigger, MouseTrigger, ProfileSwitchMode};
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
-    use crate::ui::canvas_math::{format_trigger_short, vk_name};
+    use crate::ui::canvas_math::{
+        auto_grid_rect, format_action_short, format_trigger_short, vk_name,
+    };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
         register_dialog_class, set_font, settings_dialog, DetectInputSignal, DetectSlot,
@@ -59,7 +61,7 @@ mod app {
     use crate::updater::{spawn_relaunch, InstallOutcome, ReleaseInfo};
     use crate::win32::{wide, ComGuard};
     use std::cell::{Cell, RefCell};
-    use std::collections::{BTreeMap, VecDeque};
+    use std::collections::{BTreeMap, HashSet, VecDeque};
     use std::mem::size_of;
     use std::path::{Path, PathBuf};
     use std::rc::Rc;
@@ -71,10 +73,11 @@ mod app {
         COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
     };
     use windows::Win32::Graphics::Gdi::{
-        CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, PtInRect,
-        RedrawWindow, ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS,
-        COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ,
-        LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
+        CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush,
+        InvalidateRect, PtInRect, RedrawWindow, ReleaseDC, SetBkColor, SetBkMode,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, DEFAULT_CHARSET, DEFAULT_PITCH,
+        FF_DONTCARE, FW_NORMAL, HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS,
+        RDW_ALLCHILDREN, RDW_ERASE, RDW_INVALIDATE, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::Dialogs::{
@@ -92,15 +95,16 @@ mod app {
         SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
         ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX,
         BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-        CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, EN_UPDATE,
-        ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES,
-        LBN_SELCHANGE, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_GETCURSEL,
-        LB_RESETCONTENT, LB_SETCURSEL, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-        MB_YESNO, MINMAXINFO, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
-        WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND,
-        WM_CTLCOLORSTATIC, WM_DESTROY, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY,
-        WM_SIZE, WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
-        WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY,
+        GWLP_USERDATA, HMENU, IDC_ARROW, IDI_APPLICATION, IDYES, LBN_SELCHANGE,
+        LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LB_ADDSTRING, LB_DELETESTRING, LB_GETCURSEL,
+        LB_GETTOPINDEX, LB_INSERTSTRING, LB_RESETCONTENT, LB_SETCURSEL, LB_SETTOPINDEX,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MSG,
+        SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE,
+        WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY,
+        WM_GETMINMAXINFO, WM_KEYDOWN, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETREDRAW, WM_SIZE,
+        WM_SYSKEYDOWN, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW,
+        WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "InputRemapperMain";
@@ -130,6 +134,11 @@ mod app {
     const ID_BTN_PROF_REMOVE: u16 = 205;
     const ID_BTN_PROF_UP: u16 = 206;
     const ID_BTN_PROF_DOWN: u16 = 207;
+
+    const ID_BTN_ADD_BINDINGS: u16 = 251;
+    const ID_BTN_REMOVE_BINDING: u16 = 252;
+    const ID_BTN_TOGGLE_VIEW: u16 = 253;
+    const ID_BINDING_LIST: u16 = 254;
 
     const ID_EDIT_TRIGGER: u16 = 301;
     const ID_BTN_LEARN: u16 = 302;
@@ -337,6 +346,10 @@ mod app {
         btn_prof_up: HWND,
         btn_prof_down: HWND,
 
+        btn_add_bindings: HWND,
+        btn_remove_binding: HWND,
+        btn_toggle_view: HWND,
+        binding_list: HWND,
         canvas: CanvasControl,
 
         lbl_action_hdr: HWND,
@@ -417,23 +430,48 @@ mod app {
 
         device_ids: Vec<String>,
         profile_names: Vec<String>,
+        binding_ids: Vec<String>,
         ps_device_ids: Vec<Option<String>>,
         ps_profile_names: Vec<String>,
 
         selected_device: Option<String>,
         selected_button: Option<String>,
         loaded_image_key: Option<(String, String)>,
+        held_triggers: HashSet<InputTrigger>,
 
         visible: bool,
         active: bool,
         minimized: bool,
         dialog_depth: u32,
         pending_update_events: VecDeque<UiEvent>,
+        show_image_view: bool,
         edit_layout: bool,
         detect_active: bool,
         learn_active: bool,
         record_active: bool,
+        add_bindings_active: bool,
+        add_bindings_count: usize,
         populating: Rc<Cell<bool>>,
+    }
+
+    fn next_button_id(dev: &DeviceConfig) -> String {
+        let mut n = dev.buttons.len() + 1;
+        loop {
+            let cand = format!("btn_{n}");
+            if !dev.buttons.iter().any(|b| b.id == cand) {
+                return cand;
+            }
+            n += 1;
+        }
+    }
+
+    fn format_binding_row(btn: &ButtonConfig, action: &Action, held: bool) -> String {
+        let prefix = if held { "[PRESSED] " } else { "" };
+        format!(
+            "{prefix}{}   ->   {}",
+            format_trigger_short(&btn.trigger),
+            format_action_short(action)
+        )
     }
 
     impl MainState {
@@ -443,7 +481,8 @@ mod app {
                 || dialog_open
                 || (!self.minimized && self.edit_layout)
                 || self.learn_active
-                || self.record_active;
+                || self.record_active
+                || self.add_bindings_active;
             self.bridge
                 .ui_bypass_lr_mouse
                 .store(bypass, Ordering::SeqCst);
@@ -454,14 +493,52 @@ mod app {
                         .is_some_and(|d| d.kind == ConfigDeviceKind::Mouse)
                 })
             });
-            let capture =
-                self.detect_active || (self.visible && !self.minimized && selected_is_mouse);
+            let capture = self.detect_active
+                || self.add_bindings_active
+                || (self.visible && !self.minimized && selected_is_mouse);
             self.bridge
                 .ui_capture_events
                 .store(capture, Ordering::SeqCst);
             self.bridge
                 .ui_visible
                 .store(self.visible && !self.minimized, Ordering::SeqCst);
+        }
+
+        fn select_device_default_view(&mut self, dev_id: &str) {
+            let has_image = self.bridge.config.read().ok().is_some_and(|cfg| {
+                cfg.devices
+                    .get(dev_id)
+                    .is_some_and(|d| d.image_path.is_some())
+            });
+            self.show_image_view = has_image;
+            if !has_image {
+                self.reset_edit_layout();
+            }
+        }
+
+        fn sync_view_mode(&self) {
+            let _pop = PopulatingGuard::enter(&self.populating);
+            let show = |h: HWND, vis: bool| unsafe {
+                let _ = ShowWindow(h, if vis { SW_SHOW } else { SW_HIDE });
+            };
+            show(self.ctrls.canvas.hwnd, self.show_image_view);
+            show(self.ctrls.binding_list, !self.show_image_view);
+            unsafe {
+                let toggle_label = if self.show_image_view {
+                    w!("List View")
+                } else {
+                    w!("Image View")
+                };
+                let _ = SetWindowTextW(self.ctrls.btn_toggle_view, toggle_label);
+                let _ = EnableWindow(self.ctrls.chk_edit_layout, self.show_image_view);
+                let _ = EnableWindow(self.ctrls.btn_zoom_out, self.show_image_view);
+                let _ = EnableWindow(self.ctrls.btn_zoom_fit, self.show_image_view);
+                let _ = EnableWindow(self.ctrls.btn_zoom_in, self.show_image_view);
+                let _ = EnableWindow(
+                    self.ctrls.btn_remove_binding,
+                    self.selected_button.is_some(),
+                );
+            }
         }
 
         fn reset_edit_layout(&mut self) {
@@ -523,6 +600,16 @@ mod app {
                     let _ = SetWindowTextW(self.ctrls.btn_record, w!("Record"));
                 }
             }
+            if self.add_bindings_active {
+                self.add_bindings_active = false;
+                self.add_bindings_count = 0;
+                if let Ok(mut lt) = self.bridge.learn_target.write() {
+                    *lt = None;
+                }
+                unsafe {
+                    let _ = SetWindowTextW(self.ctrls.btn_add_bindings, w!("Add Bindings"));
+                }
+            }
             self.sync_bypass_flags();
         }
 
@@ -577,6 +664,15 @@ mod app {
                         Some(WPARAM(i)),
                         Some(LPARAM(0)),
                     );
+                }
+            }
+            if self.selected_device != prev_dev {
+                self.stop_modes();
+                if let Some(dev_id) = self.selected_device.clone() {
+                    self.select_device_default_view(&dev_id);
+                } else {
+                    self.show_image_view = false;
+                    self.reset_edit_layout();
                 }
             }
             drop(_pop);
@@ -705,15 +801,187 @@ mod app {
             {
                 self.selected_button = buttons.first().map(|b| b.id.clone());
             }
+            self.populate_binding_list(&buttons, &actions);
             self.ctrls
                 .canvas
                 .set_data(buttons, actions, self.selected_button.clone());
 
             drop(_pop);
+            self.sync_view_mode();
             self.refresh_ps_targets();
             self.load_editor_from_selected();
             self.update_status();
             self.sync_bypass_flags();
+        }
+
+        fn populate_binding_list(
+            &mut self,
+            buttons: &[ButtonConfig],
+            actions: &BTreeMap<String, Action>,
+        ) {
+            self.binding_ids.clear();
+            unsafe {
+                let _ = SendMessageW(
+                    self.ctrls.binding_list,
+                    LB_RESETCONTENT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                );
+                for btn in buttons {
+                    let action = actions.get(&btn.id).unwrap_or(&Action::NoChange);
+                    let held = self.held_triggers.contains(&btn.trigger);
+                    let row_w = wide(&format_binding_row(btn, action, held));
+                    let _ = SendMessageW(
+                        self.ctrls.binding_list,
+                        LB_ADDSTRING,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(row_w.as_ptr() as isize)),
+                    );
+                    self.binding_ids.push(btn.id.clone());
+                }
+                if let Some(idx) = self
+                    .selected_button
+                    .as_deref()
+                    .and_then(|id| self.binding_ids.iter().position(|b| b == id))
+                {
+                    let _ = SendMessageW(
+                        self.ctrls.binding_list,
+                        LB_SETCURSEL,
+                        Some(WPARAM(idx)),
+                        Some(LPARAM(0)),
+                    );
+                }
+            }
+        }
+
+        fn sync_canvas_selection(&self) {
+            let (buttons, actions) = if let Some(dev_id) = &self.selected_device {
+                self.bridge
+                    .config
+                    .read()
+                    .ok()
+                    .and_then(|cfg| {
+                        cfg.devices.get(dev_id).map(|d| {
+                            let acts = d
+                                .profiles
+                                .get(&d.active_profile)
+                                .cloned()
+                                .unwrap_or_default();
+                            (d.buttons.clone(), acts)
+                        })
+                    })
+                    .unwrap_or_default()
+            } else {
+                (Vec::new(), BTreeMap::new())
+            };
+            self.ctrls
+                .canvas
+                .set_data(buttons, actions, self.selected_button.clone());
+        }
+
+        fn sync_binding_list_selection(&self) {
+            let _pop = PopulatingGuard::enter(&self.populating);
+            let idx = self
+                .selected_button
+                .as_deref()
+                .and_then(|id| self.binding_ids.iter().position(|b| b == id));
+            unsafe {
+                let target = idx.map(|i| i as isize).unwrap_or(-1);
+                let _ = SendMessageW(
+                    self.ctrls.binding_list,
+                    LB_SETCURSEL,
+                    Some(WPARAM(target as usize)),
+                    Some(LPARAM(0)),
+                );
+            }
+        }
+
+        fn refresh_binding_list_rows(&mut self) {
+            let (buttons, actions) = if let Some(dev_id) = &self.selected_device {
+                self.bridge
+                    .config
+                    .read()
+                    .ok()
+                    .and_then(|cfg| {
+                        cfg.devices.get(dev_id).map(|d| {
+                            let acts = d
+                                .profiles
+                                .get(&d.active_profile)
+                                .cloned()
+                                .unwrap_or_default();
+                            (d.buttons.clone(), acts)
+                        })
+                    })
+                    .unwrap_or_default()
+            } else {
+                (Vec::new(), BTreeMap::new())
+            };
+            let _pop = PopulatingGuard::enter(&self.populating);
+            self.populate_binding_list(&buttons, &actions);
+        }
+
+        fn update_binding_list_trigger_held(&self, trigger: InputTrigger, held: bool) {
+            let Some(dev_id) = &self.selected_device else {
+                return;
+            };
+            let updates: Vec<(usize, String)> = self
+                .bridge
+                .config
+                .read()
+                .ok()
+                .and_then(|cfg| {
+                    let dev = cfg.devices.get(dev_id)?;
+                    let acts = dev.profiles.get(&dev.active_profile);
+                    let mut out = Vec::new();
+                    for (idx, btn_id) in self.binding_ids.iter().enumerate() {
+                        if let Some(btn) = dev.buttons.iter().find(|b| &b.id == btn_id) {
+                            if btn.trigger == trigger {
+                                let act = acts
+                                    .and_then(|m| m.get(btn_id))
+                                    .unwrap_or(&Action::NoChange);
+                                out.push((idx, format_binding_row(btn, act, held)));
+                            }
+                        }
+                    }
+                    Some(out)
+                })
+                .unwrap_or_default();
+            if updates.is_empty() {
+                return;
+            }
+            let _pop = PopulatingGuard::enter(&self.populating);
+            let list = self.ctrls.binding_list;
+            unsafe {
+                let _ = SendMessageW(list, WM_SETREDRAW, Some(WPARAM(0)), Some(LPARAM(0)));
+                let top = SendMessageW(list, LB_GETTOPINDEX, Some(WPARAM(0)), Some(LPARAM(0))).0;
+                let sel = SendMessageW(list, LB_GETCURSEL, Some(WPARAM(0)), Some(LPARAM(0))).0;
+                for (idx, text) in updates {
+                    let row_w = wide(&text);
+                    let _ = SendMessageW(list, LB_DELETESTRING, Some(WPARAM(idx)), Some(LPARAM(0)));
+                    let _ = SendMessageW(
+                        list,
+                        LB_INSERTSTRING,
+                        Some(WPARAM(idx)),
+                        Some(LPARAM(row_w.as_ptr() as isize)),
+                    );
+                }
+                if sel >= 0 {
+                    let _ = SendMessageW(
+                        list,
+                        LB_SETCURSEL,
+                        Some(WPARAM(sel as usize)),
+                        Some(LPARAM(0)),
+                    );
+                }
+                let _ = SendMessageW(
+                    list,
+                    LB_SETTOPINDEX,
+                    Some(WPARAM(top.max(0) as usize)),
+                    Some(LPARAM(0)),
+                );
+                let _ = SendMessageW(list, WM_SETREDRAW, Some(WPARAM(1)), Some(LPARAM(0)));
+                let _ = InvalidateRect(Some(list), None, false);
+            }
         }
 
         fn refresh_ps_targets(&mut self) {
@@ -1046,6 +1314,7 @@ mod app {
         }
 
         fn update_editor_visibility(&self) {
+            let _pop = PopulatingGuard::enter(&self.populating);
             let show = |h: HWND, vis: bool| unsafe {
                 let _ = ShowWindow(h, if vis { SW_SHOW } else { SW_HIDE });
             };
@@ -1091,7 +1360,7 @@ mod app {
             };
 
             // Top bar
-            let dev_w = (cw - 810).clamp(140, 320);
+            let dev_w = (cw - 600).clamp(160, 360);
             let mut tx = pad;
             mv(self.ctrls.dev_combo, tx, 8, dev_w, 220);
             tx += dev_w + 6;
@@ -1100,15 +1369,7 @@ mod app {
             mv(self.ctrls.btn_rename_dev, tx, 7, 64, 26);
             tx += 70;
             mv(self.ctrls.btn_load_img, tx, 7, 80, 26);
-            tx += 86;
-            mv(self.ctrls.btn_zoom_out, tx, 7, 26, 26);
-            tx += 30;
-            mv(self.ctrls.btn_zoom_fit, tx, 7, 36, 26);
-            tx += 40;
-            mv(self.ctrls.btn_zoom_in, tx, 7, 26, 26);
-            tx += 32;
-            mv(self.ctrls.chk_edit_layout, tx, 7, 96, 26);
-            tx += 102;
+            tx += 90;
             mv(self.ctrls.chk_swallow, tx, 9, 128, 22);
             tx += 134;
             mv(self.ctrls.chk_canon_numpad, tx, 9, 185, 22);
@@ -1133,10 +1394,27 @@ mod app {
             mv(self.ctrls.btn_prof_up, lx, by, bw, 26);
             mv(self.ctrls.btn_prof_down, lx + bw + 6, by, bw, 26);
 
-            // Center pane: canvas
+            // Center pane toolbar and stacked canvas/list
             let cx = lx + left_w + pad;
             let canvas_w = (cw - left_w - right_w - pad * 4).max(200);
-            mv(self.ctrls.canvas.hwnd, cx, body_y, canvas_w, body_h);
+            let mut cbx = cx;
+            mv(self.ctrls.btn_add_bindings, cbx, body_y, 100, 26);
+            cbx += 106;
+            mv(self.ctrls.btn_remove_binding, cbx, body_y, 110, 26);
+            cbx += 116;
+            mv(self.ctrls.btn_toggle_view, cbx, body_y, 82, 26);
+            cbx += 92;
+            mv(self.ctrls.chk_edit_layout, cbx, body_y, 92, 26);
+            cbx += 98;
+            mv(self.ctrls.btn_zoom_out, cbx, body_y, 26, 26);
+            cbx += 29;
+            mv(self.ctrls.btn_zoom_fit, cbx, body_y, 34, 26);
+            cbx += 37;
+            mv(self.ctrls.btn_zoom_in, cbx, body_y, 26, 26);
+            let center_y = body_y + 32;
+            let center_h = (body_h - 32).max(120);
+            mv(self.ctrls.canvas.hwnd, cx, center_y, canvas_w, center_h);
+            mv(self.ctrls.binding_list, cx, center_y, canvas_w, center_h);
 
             // Right pane: action editor
             let rx = cx + canvas_w + pad;
@@ -1354,12 +1632,90 @@ mod app {
             self.set_hint("Configuration applied and saved.");
         }
 
+        fn delete_selected_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            self.stop_modes();
+            let (Some(dev_id), Some(btn_id)) =
+                (self.selected_device.clone(), self.selected_button.clone())
+            else {
+                return None;
+            };
+            if let Ok(mut cfg) = self.bridge.config.write() {
+                if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                    dev.buttons.retain(|b| b.id != btn_id);
+                    for profile in dev.profiles.values_mut() {
+                        profile.remove(&btn_id);
+                    }
+                }
+            }
+            self.selected_button = None;
+            self.bridge.config_saver.request_save();
+            let cb = Arc::clone(&self.bridge.on_config_applied);
+            self.refresh_device_view();
+            self.set_hint("Removed button.");
+            Some(cb)
+        }
+
+        fn add_binding_trigger(
+            &mut self,
+            dev_id: &str,
+            trigger: InputTrigger,
+        ) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let outcome = if let Ok(mut cfg) = self.bridge.config.write() {
+                let dev = cfg.devices.get_mut(dev_id)?;
+                if let Some(existing) = dev.buttons.iter().find(|b| b.trigger == trigger) {
+                    Ok((existing.id.clone(), dev.buttons.len()))
+                } else {
+                    let id = next_button_id(dev);
+                    let rect = auto_grid_rect(dev.buttons.len());
+                    dev.buttons.push(ButtonConfig {
+                        id: id.clone(),
+                        trigger,
+                        rect,
+                    });
+                    Err(id)
+                }
+            } else {
+                return None;
+            };
+            match outcome {
+                Ok((existing_id, total)) => {
+                    self.selected_button = Some(existing_id);
+                    self.refresh_device_view();
+                    self.set_hint(&format!(
+                        "Already in list: {} (total: {total})",
+                        format_trigger_short(&trigger)
+                    ));
+                    None
+                }
+                Err(new_id) => {
+                    self.add_bindings_count += 1;
+                    self.selected_button = Some(new_id);
+                    self.bridge.config_saver.request_save();
+                    let cb = Arc::clone(&self.bridge.on_config_applied);
+                    self.refresh_device_view();
+                    self.set_hint(&format!(
+                        "Added {} ({} added). Press more or click Finish Adding.",
+                        format_trigger_short(&trigger),
+                        self.add_bindings_count
+                    ));
+                    Some(cb)
+                }
+            }
+        }
+
         fn handle_canvas_event(&mut self, ev: CanvasEvent) -> Option<Arc<dyn Fn() + Send + Sync>> {
             match ev {
                 CanvasEvent::Selected(sel) => {
                     self.stop_modes();
                     self.selected_button = sel;
+                    self.sync_binding_list_selection();
                     self.load_editor_from_selected();
+                    unsafe {
+                        let _ = EnableWindow(
+                            self.ctrls.btn_remove_binding,
+                            self.selected_button.is_some(),
+                        );
+                    }
                     None
                 }
                 CanvasEvent::RectChanged { id, rect } => {
@@ -1383,14 +1739,7 @@ mod app {
                     };
                     let new_id = if let Ok(mut cfg) = self.bridge.config.write() {
                         let dev = cfg.devices.get_mut(&dev_id)?;
-                        let mut n = dev.buttons.len() + 1;
-                        let id = loop {
-                            let cand = format!("btn_{n}");
-                            if !dev.buttons.iter().any(|b| b.id == cand) {
-                                break cand;
-                            }
-                            n += 1;
-                        };
+                        let id = next_button_id(dev);
                         let default_trigger = match dev.kind {
                             ConfigDeviceKind::WinusbKeyboard => {
                                 InputTrigger::Key(crate::input::KeyTrigger {
@@ -1419,27 +1768,7 @@ mod app {
                     }
                     None
                 }
-                CanvasEvent::DeleteSelected => {
-                    let (Some(dev_id), Some(btn_id)) =
-                        (self.selected_device.clone(), self.selected_button.clone())
-                    else {
-                        return None;
-                    };
-                    if let Ok(mut cfg) = self.bridge.config.write() {
-                        if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                            dev.buttons.retain(|b| b.id != btn_id);
-                            for profile in dev.profiles.values_mut() {
-                                profile.remove(&btn_id);
-                            }
-                        }
-                    }
-                    self.selected_button = None;
-                    self.bridge.config_saver.request_save();
-                    let cb = Arc::clone(&self.bridge.on_config_applied);
-                    self.refresh_device_view();
-                    self.set_hint("Removed button.");
-                    Some(cb)
-                }
+                CanvasEvent::DeleteSelected => self.delete_selected_button(),
             }
         }
 
@@ -1542,13 +1871,15 @@ mod app {
     }
 
     fn process_ui_events_dispatch(state: &Rc<RefCell<MainState>>) {
-        let (pending_learn, pending_updates) = {
+        let (pending_learn, pending_add, deferred_applies, pending_updates) = {
             let mut st = state.borrow_mut();
             let mut events = Vec::new();
             while let Ok(ev) = st.event_rx.try_recv() {
                 events.push(ev);
             }
             let mut captured = None;
+            let mut captured_add = None;
+            let mut deferred_applies: Vec<Arc<dyn Fn() + Send + Sync>> = Vec::new();
             for ev in events {
                 match ev {
                     UiEvent::Refresh => {
@@ -1591,21 +1922,43 @@ mod app {
 
                         let matches_selected = st.selected_device.as_deref().is_some_and(|sel| {
                             st.bridge.config.read().ok().is_some_and(|cfg| {
-                                cfg.find_device_id(
-                                    kind,
-                                    &interface_path,
-                                    vid.as_deref(),
-                                    pid.as_deref(),
-                                )
-                                .is_some_and(|(id, _)| id == sel)
+                                cfg.devices.get(sel).is_some_and(|dev| {
+                                    if dev.kind != kind {
+                                        return false;
+                                    }
+                                    if !dev.interface_path.is_empty() {
+                                        !interface_path.is_empty()
+                                            && dev
+                                                .interface_path
+                                                .eq_ignore_ascii_case(&interface_path)
+                                    } else {
+                                        match (&dev.vid, &dev.pid, vid.as_deref(), pid.as_deref()) {
+                                            (Some(sv), Some(sp), Some(v), Some(p)) => {
+                                                sv.eq_ignore_ascii_case(v)
+                                                    && sp.eq_ignore_ascii_case(p)
+                                            }
+                                            _ => false,
+                                        }
+                                    }
+                                })
                             })
                         });
                         if !matches_selected {
                             continue;
                         }
 
+                        let held_changed = if trigger.is_wheel() {
+                            false
+                        } else if is_down {
+                            st.held_triggers.insert(trigger)
+                        } else {
+                            st.held_triggers.remove(&trigger)
+                        };
                         if st.visible && !st.minimized {
                             st.ctrls.canvas.set_trigger_held(trigger, is_down);
+                            if held_changed {
+                                st.update_binding_list_trigger_held(trigger, is_down);
+                            }
                         }
 
                         if st.learn_active && is_down && captured.is_none() {
@@ -1626,6 +1979,42 @@ mod app {
                             if let Some((dev_id, btn_id)) = pair {
                                 captured = Some((st.hwnd, dev_id, btn_id, trigger));
                             }
+                        } else if st.add_bindings_active
+                            && st.dialog_depth == 0
+                            && is_down
+                            && captured_add.is_none()
+                        {
+                            if matches!(trigger, InputTrigger::Mouse(MouseTrigger::Left)) {
+                                unsafe {
+                                    let mut pt = POINT::default();
+                                    let mut btn_rc = RECT::default();
+                                    if GetCursorPos(&mut pt).is_ok()
+                                        && GetWindowRect(st.ctrls.btn_add_bindings, &mut btn_rc)
+                                            .is_ok()
+                                        && PtInRect(&btn_rc, pt).as_bool()
+                                    {
+                                        continue;
+                                    }
+                                }
+                            }
+                            let Some(dev_id) = st.selected_device.clone() else {
+                                continue;
+                            };
+                            let already_exists = st.bridge.config.read().ok().is_some_and(|cfg| {
+                                cfg.devices
+                                    .get(&dev_id)
+                                    .is_some_and(|d| d.buttons.iter().any(|b| b.trigger == trigger))
+                            });
+                            if !already_exists
+                                && matches!(
+                                    trigger,
+                                    InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
+                                )
+                            {
+                                captured_add = Some((st.hwnd, dev_id, trigger));
+                            } else if let Some(cb) = st.add_binding_trigger(&dev_id, trigger) {
+                                deferred_applies.push(cb);
+                            }
                         }
                     }
                 }
@@ -1635,25 +2024,55 @@ mod app {
             } else {
                 Vec::new()
             };
-            (captured, updates)
+            (captured, captured_add, deferred_applies, updates)
         };
+
+        for cb in deferred_applies {
+            (cb)();
+        }
 
         if !pending_updates.is_empty() {
             handle_update_events_dispatch(state, pending_updates);
         }
 
-        let Some((hwnd, dev_id, btn_id, trigger)) = pending_learn else {
-            return;
-        };
-        let apply_cb = if matches!(
-            trigger,
-            InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
-        ) {
+        if let Some((hwnd, dev_id, btn_id, trigger)) = pending_learn {
+            let apply_cb = if matches!(
+                trigger,
+                InputTrigger::Mouse(MouseTrigger::Left | MouseTrigger::Right)
+            ) {
+                state.borrow_mut().set_dialog_open(true);
+                let ans = unsafe {
+                    MessageBoxW(
+                        Some(hwnd),
+                        w!("WARNING: You are about to bind Left or Right mouse click.\n\nRemapping primary mouse buttons can make Windows difficult to use if mapped incorrectly. Primary clicks are bypassed while this UI window or its dialogs are active.\n\nDo you want to bind this mouse button?"),
+                        w!("Confirm Primary Mouse Binding"),
+                        MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                    )
+                };
+                if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
+                    return;
+                }
+                let mut st = state.borrow_mut();
+                st.set_dialog_open(false);
+                if ans != IDYES {
+                    st.set_hint("Cancelled primary mouse binding.");
+                    return;
+                }
+                st.apply_learned_trigger(&dev_id, &btn_id, trigger)
+            } else {
+                state
+                    .borrow_mut()
+                    .apply_learned_trigger(&dev_id, &btn_id, trigger)
+            };
+            (apply_cb)();
+        }
+
+        if let Some((hwnd, dev_id, trigger)) = pending_add {
             state.borrow_mut().set_dialog_open(true);
             let ans = unsafe {
                 MessageBoxW(
                     Some(hwnd),
-                    w!("WARNING: You are about to bind Left or Right mouse click.\n\nRemapping primary mouse buttons can make Windows difficult to use if mapped incorrectly. Primary clicks are bypassed while this UI window or its dialogs are active.\n\nDo you want to bind this mouse button?"),
+                    w!("WARNING: You are about to bind Left or Right mouse click.\n\nRemapping primary mouse buttons can make Windows difficult to use if mapped incorrectly. Primary clicks are bypassed while this UI window or its dialogs are active.\n\nDo you want to add this mouse button?"),
                     w!("Confirm Primary Mouse Binding"),
                     MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
                 )
@@ -1661,19 +2080,22 @@ mod app {
             if !unsafe { IsWindow(Some(hwnd)).as_bool() } {
                 return;
             }
-            let mut st = state.borrow_mut();
-            st.set_dialog_open(false);
-            if ans != IDYES {
-                st.set_hint("Cancelled primary mouse binding.");
-                return;
+            let apply_cb = {
+                let mut st = state.borrow_mut();
+                st.set_dialog_open(false);
+                if ans != IDYES {
+                    st.set_hint("Cancelled primary mouse binding.");
+                    None
+                } else if st.add_bindings_active {
+                    st.add_binding_trigger(&dev_id, trigger)
+                } else {
+                    None
+                }
+            };
+            if let Some(cb) = apply_cb {
+                (cb)();
             }
-            st.apply_learned_trigger(&dev_id, &btn_id, trigger)
-        } else {
-            state
-                .borrow_mut()
-                .apply_learned_trigger(&dev_id, &btn_id, trigger)
-        };
-        (apply_cb)();
+        }
     }
 
     fn open_file_dialog_modal(
@@ -1937,12 +2359,28 @@ mod app {
             let Some(ch) = choice else {
                 return;
             };
+            let connected_paths: Vec<String> = match ch.kind {
+                ConfigDeviceKind::Mouse => crate::device::enumerate_devices()
+                    .map(|reg| {
+                        reg.sorted()
+                            .into_iter()
+                            .filter(|d| d.kind == crate::device::DeviceKind::Mouse)
+                            .map(|d| d.interface_path.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                ConfigDeviceKind::WinusbKeyboard => crate::winusb::enumerate_winusb_devices()
+                    .into_iter()
+                    .map(|d| d.interface_path)
+                    .collect(),
+            };
             let chosen_id = if let Ok(mut cfg) = st.bridge.config.write() {
-                if let Some((existing_id, fallback)) = cfg.find_device_id(
+                if let Some((existing_id, fallback)) = cfg.find_device_id_with_presence(
                     ch.kind,
                     &ch.interface_path,
                     ch.vid.as_deref(),
                     ch.pid.as_deref(),
+                    |path| connected_paths.iter().any(|p| p.eq_ignore_ascii_case(path)),
                 ) {
                     if fallback {
                         cfg.update_interface_path(&existing_id, &ch.interface_path);
@@ -1991,9 +2429,11 @@ mod app {
             } else {
                 return;
             };
-            st.selected_device = Some(chosen_id);
+            st.selected_device = Some(chosen_id.clone());
             st.selected_button = None;
+            st.held_triggers.clear();
             st.ctrls.canvas.clear_held();
+            st.select_device_default_view(&chosen_id);
             st.bridge.config_saver.request_save();
             st.refresh_all();
             st.set_hint("Device ready.");
@@ -2081,6 +2521,7 @@ mod app {
                         }
                     }
                     st.loaded_image_key = None;
+                    st.show_image_view = true;
                     st.bridge.config_saver.request_save();
                     let cb = Arc::clone(&st.bridge.on_config_applied);
                     st.refresh_device_view();
@@ -2281,6 +2722,8 @@ mod app {
                 st.selected_device = None;
                 st.selected_button = None;
                 st.loaded_image_key = None;
+                st.show_image_view = false;
+                st.held_triggers.clear();
                 st.reset_edit_layout();
                 st.ctrls.canvas.clear_held();
                 st.ctrls.canvas.set_image(None);
@@ -2304,6 +2747,7 @@ mod app {
             st.reset_edit_layout();
             st.visible = false;
             st.active = false;
+            st.held_triggers.clear();
             st.ctrls.canvas.clear_held();
             st.sync_bypass_flags();
             st.hwnd
@@ -2443,12 +2887,78 @@ mod app {
                         .0 as isize
                     };
                     if idx >= 0 && (idx as usize) < st.device_ids.len() {
+                        let next_id = st.device_ids[idx as usize].clone();
                         st.stop_modes();
+                        st.held_triggers.clear();
                         st.ctrls.canvas.clear_held();
-                        st.selected_device = Some(st.device_ids[idx as usize].clone());
+                        st.selected_device = Some(next_id.clone());
                         st.selected_button = None;
+                        st.select_device_default_view(&next_id);
                         st.refresh_device_view();
                     }
+                }
+                (ID_BINDING_LIST, c) if c == LBN_SELCHANGE as u16 => {
+                    let idx = unsafe {
+                        SendMessageW(
+                            st.ctrls.binding_list,
+                            LB_GETCURSEL,
+                            Some(WPARAM(0)),
+                            Some(LPARAM(0)),
+                        )
+                        .0 as isize
+                    };
+                    if idx >= 0 {
+                        if let Some(btn_id) = st.binding_ids.get(idx as usize).cloned() {
+                            if st.selected_button.as_deref() != Some(btn_id.as_str()) {
+                                st.stop_modes();
+                                st.selected_button = Some(btn_id);
+                                st.sync_canvas_selection();
+                                st.load_editor_from_selected();
+                                unsafe {
+                                    let _ = EnableWindow(
+                                        st.ctrls.btn_remove_binding,
+                                        st.selected_button.is_some(),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                (ID_BTN_ADD_BINDINGS, c) if c == BN_CLICKED as u16 => {
+                    if st.add_bindings_active {
+                        let count = st.add_bindings_count;
+                        st.stop_modes();
+                        st.set_hint(&format!("Finished adding ({count} added)."));
+                    } else if st.selected_device.is_some() {
+                        st.stop_modes();
+                        st.add_bindings_active = true;
+                        st.add_bindings_count = 0;
+                        if let Ok(mut lt) = st.bridge.learn_target.write() {
+                            *lt = st.build_learn_target();
+                        }
+                        unsafe {
+                            let _ = SetWindowTextW(st.ctrls.btn_add_bindings, w!("Finish Adding"));
+                        }
+                        st.sync_bypass_flags();
+                        st.set_hint(
+                            "Press keys/buttons on this device to add them. Click Finish Adding (or Esc) when done.",
+                        );
+                    } else {
+                        st.set_hint("Detect or select a device first.");
+                    }
+                }
+                (ID_BTN_REMOVE_BINDING, c) if c == BN_CLICKED as u16 => {
+                    st.stop_modes();
+                    deferred_apply = st.delete_selected_button();
+                }
+                (ID_BTN_TOGGLE_VIEW, c) if c == BN_CLICKED as u16 => {
+                    st.show_image_view = !st.show_image_view;
+                    if !st.show_image_view {
+                        st.reset_edit_layout();
+                        st.refresh_binding_list_rows();
+                    }
+                    st.sync_view_mode();
+                    st.sync_bypass_flags();
                 }
                 (ID_PROF_LIST, c) if c == LBN_SELCHANGE as u16 => {
                     let idx = unsafe {
@@ -2750,6 +3260,10 @@ mod app {
                         let mut st = data.state.borrow_mut();
                         st.minimized = true;
                         st.active = false;
+                        st.stop_modes();
+                        st.held_triggers.clear();
+                        st.ctrls.canvas.clear_held();
+                        st.refresh_binding_list_rows();
                         st.sync_bypass_flags();
                         return LRESULT(0);
                     }
@@ -2765,7 +3279,7 @@ mod app {
                 }
                 WM_GETMINMAXINFO => {
                     let mmi = &mut *(lparam.0 as *mut MINMAXINFO);
-                    mmi.ptMinTrackSize = POINT { x: 1020, y: 560 };
+                    mmi.ptMinTrackSize = POINT { x: 1040, y: 560 };
                     return LRESULT(0);
                 }
                 WM_CTLCOLORSTATIC => {
@@ -2779,16 +3293,26 @@ mod app {
                     let active = (wparam.0 & 0xFFFF) as u32 != WA_INACTIVE;
                     let minimized = ((wparam.0 >> 16) & 0xFFFF) != 0;
                     let mut st = data.state.borrow_mut();
+                    let became_minimized = minimized && !st.minimized;
                     st.minimized = minimized;
                     st.active = active && !minimized;
+                    if became_minimized {
+                        st.stop_modes();
+                        st.held_triggers.clear();
+                        st.ctrls.canvas.clear_held();
+                        st.refresh_binding_list_rows();
+                    }
                     st.sync_bypass_flags();
                     return LRESULT(0);
                 }
                 WM_COMMAND => {
                     let id = (wparam.0 & 0xFFFF) as u16;
                     let code = ((wparam.0 >> 16) & 0xFFFF) as u16;
-                    // Ignore synchronous EDIT notifications before borrowing RefCell<MainState>
-                    if code == EN_CHANGE as u16 || code == EN_UPDATE as u16 || data.populating.get()
+                    // Ignore unrelated control notifications before borrowing RefCell<MainState>
+                    if data.populating.get()
+                        || (code != BN_CLICKED as u16
+                            && code != CBN_SELCHANGE as u16
+                            && code != LBN_SELCHANGE as u16)
                     {
                         return LRESULT(0);
                     }
@@ -3105,6 +3629,37 @@ mod app {
                     ID_BTN_PROF_DOWN,
                 ),
 
+                btn_add_bindings: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Add Bindings",
+                    push,
+                    none,
+                    ID_BTN_ADD_BINDINGS,
+                ),
+                btn_remove_binding: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Remove Binding",
+                    push,
+                    none,
+                    ID_BTN_REMOVE_BINDING,
+                ),
+                btn_toggle_view: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Image View",
+                    push,
+                    none,
+                    ID_BTN_TOGGLE_VIEW,
+                ),
+                binding_list: make_ctrl(hinst, hwnd, font, "LISTBOX", "", lb, brd, ID_BINDING_LIST),
                 canvas,
 
                 lbl_action_hdr: make_ctrl(
@@ -3452,20 +4007,25 @@ mod app {
                 vk_choices,
                 device_ids: Vec::new(),
                 profile_names: Vec::new(),
+                binding_ids: Vec::new(),
                 ps_device_ids: Vec::new(),
                 ps_profile_names: Vec::new(),
                 selected_device: None,
                 selected_button: None,
                 loaded_image_key: None,
+                held_triggers: HashSet::new(),
                 visible: start_visible,
                 active: start_visible,
                 minimized: false,
                 dialog_depth: 0,
                 pending_update_events: VecDeque::new(),
+                show_image_view: false,
                 edit_layout: false,
                 detect_active: false,
                 learn_active: false,
                 record_active: false,
+                add_bindings_active: false,
+                add_bindings_count: 0,
                 populating: Rc::clone(&populating),
             }));
             *state_slot.borrow_mut() = Some(Rc::clone(&state));
@@ -3506,6 +4066,11 @@ mod app {
                         } else if st.learn_active && vk == VK_ESCAPE.0 {
                             st.stop_modes();
                             st.set_hint("Learn cancelled.");
+                            true
+                        } else if st.add_bindings_active && vk == VK_ESCAPE.0 {
+                            let count = st.add_bindings_count;
+                            st.stop_modes();
+                            st.set_hint(&format!("Finished adding ({count} added)."));
                             true
                         } else {
                             false

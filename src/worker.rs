@@ -77,16 +77,31 @@ impl Drop for WorkerHandle {
 }
 
 #[cfg(any(windows, test))]
+fn split_command_target(command: &str) -> (&str, Option<&str>) {
+    let trimmed = command.trim();
+    if let Some(after_open) = trimmed.strip_prefix('"') {
+        if let Some(close_idx) = after_open.find('"') {
+            let target = &after_open[..close_idx];
+            let rest = after_open[close_idx + 1..].trim();
+            let inline_args = if rest.is_empty() { None } else { Some(rest) };
+            return (target, inline_args);
+        }
+        return (after_open, None);
+    }
+    (trimmed, None)
+}
+
+#[cfg(any(windows, test))]
 fn is_ps1_script(command: &str) -> bool {
-    let trimmed = command.trim().trim_matches('"');
-    let lower = trimmed.to_ascii_lowercase();
+    let (target, _) = split_command_target(command);
+    let lower = target.to_ascii_lowercase();
     lower.rsplit_once('.').is_some_and(|(_, ext)| ext == "ps1")
 }
 
 #[cfg(any(windows, test))]
 fn should_use_shell_execute(command: &str) -> bool {
-    let trimmed = command.trim().trim_matches('"');
-    let lower = trimmed.to_ascii_lowercase();
+    let (target, _) = split_command_target(command);
+    let lower = target.to_ascii_lowercase();
     if lower.contains("://") || lower.starts_with("ms-settings:") {
         return true;
     }
@@ -113,9 +128,14 @@ fn should_use_shell_execute(command: &str) -> bool {
 #[cfg(any(windows, test))]
 fn build_command_line(command: &str, args: Option<&str>) -> String {
     let trimmed = command.trim();
-    let base = if is_ps1_script(trimmed) {
-        let script = trimmed.trim_matches('"');
-        format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{script}\"")
+    let (target, inline_args) = split_command_target(trimmed);
+    let mut cmdline = if is_ps1_script(trimmed) {
+        let mut s = format!("powershell.exe -NoProfile -ExecutionPolicy Bypass -File \"{target}\"");
+        if let Some(inline) = inline_args {
+            s.push(' ');
+            s.push_str(inline);
+        }
+        s
     } else if trimmed.starts_with('"') {
         trimmed.to_string()
     } else if trimmed.contains(' ') {
@@ -123,10 +143,11 @@ fn build_command_line(command: &str, args: Option<&str>) -> String {
     } else {
         trimmed.to_string()
     };
-    match args.map(str::trim).filter(|a| !a.is_empty()) {
-        Some(a) => format!("{base} {a}"),
-        None => base,
+    if let Some(a) = args.map(str::trim).filter(|a| !a.is_empty()) {
+        cmdline.push(' ');
+        cmdline.push_str(a);
     }
+    cmdline
 }
 
 #[cfg(windows)]
@@ -289,6 +310,15 @@ mod tests {
         assert!(!should_use_shell_execute(
             r#""C:\Program Files\App\tool.exe" --flag"#
         ));
+        assert!(!should_use_shell_execute(
+            r#""C:\Program Files\App\viewer.exe" "C:\docs\file.txt""#
+        ));
+        assert!(!is_ps1_script(
+            r#""C:\Program Files\App\viewer.exe" "C:\docs\file.txt""#
+        ));
+        assert!(!is_ps1_script(
+            r#""C:\Program Files\PowerShell\7\pwsh.exe" -File "C:\scripts\job.ps1""#
+        ));
         assert!(!should_use_shell_execute(r"C:\scripts\run.ps1"));
         assert!(should_use_shell_execute(r"C:\scripts\run.bat"));
         assert!(should_use_shell_execute(r"C:\scripts\run.cmd"));
@@ -315,12 +345,30 @@ mod tests {
             r#""C:\Program Files\App\tool.exe" --flag --extra"#
         );
         assert_eq!(
+            build_command_line(
+                r#""C:\Program Files\App\viewer.exe" "C:\docs\file.txt""#,
+                None
+            ),
+            r#""C:\Program Files\App\viewer.exe" "C:\docs\file.txt""#
+        );
+        assert_eq!(
+            build_command_line(
+                r#""C:\Program Files\PowerShell\7\pwsh.exe" -File "C:\scripts\job.ps1""#,
+                None
+            ),
+            r#""C:\Program Files\PowerShell\7\pwsh.exe" -File "C:\scripts\job.ps1""#
+        );
+        assert_eq!(
             build_command_line(r"C:\my scripts\job.ps1", Some("-Name test")),
             r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\my scripts\job.ps1" -Name test"#
         );
         assert_eq!(
             build_command_line(r#""C:\my scripts\job.ps1""#, None),
             r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\my scripts\job.ps1""#
+        );
+        assert_eq!(
+            build_command_line(r#""C:\my scripts\job.ps1" -Name test"#, None),
+            r#"powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\my scripts\job.ps1" -Name test"#
         );
     }
 }

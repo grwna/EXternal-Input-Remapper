@@ -104,6 +104,21 @@ pub fn clamp_rect(r: RectF) -> RectF {
     RectF { x, y, w, h }
 }
 
+// Places auto-added buttons in a 5x5 normalized grid within 0.03..=0.97
+pub fn auto_grid_rect(index: usize) -> RectF {
+    const COLS: usize = 5;
+    const ROWS: usize = 5;
+    const MARGIN: f32 = 0.03;
+    const GAP: f32 = 0.02;
+    const W: f32 = 0.172;
+    const H: f32 = 0.16;
+    let col = index % COLS;
+    let row = (index / COLS) % ROWS;
+    let x = MARGIN + col as f32 * (W + GAP);
+    let y = MARGIN + row as f32 * (H + GAP);
+    clamp_rect(RectF { x, y, w: W, h: H })
+}
+
 pub fn norm_to_px(r: RectF, bounds: PixelRect) -> PixelRect {
     let bw = bounds.width().max(1) as f32;
     let bh = bounds.height().max(1) as f32;
@@ -660,5 +675,24 @@ mod tests {
             }),
             "script.exe"
         );
+    }
+
+    #[test]
+    fn auto_grid_rect_stays_in_bounds_and_does_not_overlap() {
+        let rects: Vec<RectF> = (0..20).map(auto_grid_rect).collect();
+        for r in &rects {
+            assert!(r.x >= 0.0 && r.y >= 0.0);
+            assert!(r.x + r.w <= 1.0 && r.y + r.h <= 1.0);
+            assert!(r.w > 0.0 && r.h > 0.0);
+        }
+        for i in 0..rects.len() {
+            for j in (i + 1)..rects.len() {
+                let a = rects[i];
+                let b = rects[j];
+                let sep_x = a.x + a.w <= b.x || b.x + b.w <= a.x;
+                let sep_y = a.y + a.h <= b.y || b.y + b.h <= a.y;
+                assert!(sep_x || sep_y, "rects {i} ({a:?}) and {j} ({b:?}) overlap");
+            }
+        }
     }
 }

@@ -75,6 +75,11 @@ cd "$repo_root"
 
 version=$(printf '%s' "$tag" | tr --complement 'A-Za-z0-9._-' '-')
 
+declared=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+if [[ -n "$declared" && "${tag#v}" != "$declared" ]]; then
+  fail "The tag $tag does not match Cargo.toml version $declared"
+fi
+
 if [[ "$do_build" -eq 1 ]]; then
   cargo build --locked --release --target "$target"
 fi
@@ -107,8 +112,3 @@ mkdir -p -- "$(dirname -- "$verification_md")"
   echo 'Get-FileHash .\input-remapper-'"$version"'-x86_64-windows.exe -Algorithm SHA256'
   echo '```'
 } > "$verification_md"
-
-declared=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
-if [[ -n "$declared" && "${tag#v}" != "$declared" ]]; then
-  fail "The tag $tag does not match Cargo.toml version $declared"
-fi
