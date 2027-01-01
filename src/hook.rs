@@ -1593,6 +1593,15 @@ pub fn run(options: Config) -> Result<(), String> {
                     s.spawn_matching_winusb_readers();
                     s.update_tray_tooltip();
                 }),
+                on_live_edit: Arc::new(|| {
+                    let s = shared();
+                    if let Ok(cfg) = s.app_config.read() {
+                        s.sync_config_flags(&cfg);
+                    }
+                    s.bump_profile_generation();
+                    release_all_held(s);
+                    s.update_tray_tooltip();
+                }),
                 on_config_cleared: Arc::new(|| {
                     let s = shared();
                     if let Ok(cfg) = s.app_config.read() {

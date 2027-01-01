@@ -21,18 +21,18 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
     InitCommonControlsEx, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX,
 };
-use windows::Win32::UI::Input::KeyboardAndMouse::{SetFocus, VK_ESCAPE};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetActiveWindow, SetFocus, VK_ESCAPE};
 use windows::Win32::UI::Shell::{
     ShellExecuteW, Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CheckMenuRadioItem, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-    DestroyWindow, DispatchMessageW, FindWindowW, GetAncestor, GetCursorPos, GetMessageW,
-    GetParent, GetWindow, GetWindowLongPtrW, IsChild, IsDialogMessageW, LoadCursorW, PostMessageW,
-    PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
-    SetMenuDefaultItem, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_PUSHBUTTON,
+    DestroyWindow, DispatchMessageW, FindWindowW, GetAncestor, GetCursorPos, GetForegroundWindow,
+    GetMessageW, GetParent, GetWindow, GetWindowLongPtrW, IsChild, IsDialogMessageW, LoadCursorW,
+    PostMessageW, PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW,
+    SetForegroundWindow, SetMenuDefaultItem, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+    ShowWindow, SystemParametersInfoW, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_PUSHBUTTON,
     CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN,
     GA_ROOTOWNER, GWLP_USERDATA, GW_OWNER, HMENU, HWND_TOPMOST, IDC_ARROW, MF_BYCOMMAND,
     MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA,
@@ -138,6 +138,7 @@ struct PopupState {
     pause_btn_hwnd: HWND,
     has_more: bool,
     visible_device_count: usize,
+    total_device_count: usize,
     last_activation_hide: Option<Instant>,
 }
 
@@ -165,12 +166,14 @@ fn popup_visible_plan(device_count: usize, avail_list_h: i32) -> (usize, bool) {
 fn popup_layout_matches(
     cached_rows: &[PopupRowLayout],
     cached_visible_count: usize,
+    cached_total_count: usize,
     cached_has_more: bool,
     devices: &[TrayDeviceItem],
     visible_count: usize,
     has_more: bool,
 ) -> bool {
     if cached_visible_count != visible_count
+        || cached_total_count != devices.len()
         || cached_has_more != has_more
         || cached_rows.len() != visible_count
         || devices.len() < visible_count
@@ -477,6 +480,7 @@ unsafe fn popup_clear_controls(state: &TrayState) -> bool {
             popup.pause_btn_hwnd = HWND(std::ptr::null_mut());
             popup.has_more = false;
             popup.visible_device_count = 0;
+            popup.total_device_count = 0;
             std::mem::take(&mut popup.controls)
         }
         Err(_) => return false,
@@ -768,6 +772,7 @@ unsafe fn popup_rebuild_with_snapshot(state: &TrayState, snapshot: TraySnapshot)
             popup.pause_btn_hwnd = pause_btn;
             popup.has_more = has_more;
             popup.visible_device_count = visible_count;
+            popup.total_device_count = snapshot.devices.len();
             true
         }
         Err(_) => {
@@ -855,6 +860,7 @@ unsafe fn popup_refresh_if_visible(state: &TrayState) {
         popup_layout_matches(
             &cached,
             popup.visible_device_count,
+            popup.total_device_count,
             popup.has_more,
             &snapshot.devices,
             visible_count,
@@ -915,6 +921,9 @@ unsafe fn popup_refresh_if_visible(state: &TrayState) {
         None,
         RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
     );
+    if GetForegroundWindow() == pwnd || GetActiveWindow() == pwnd {
+        let _ = SetFocus(Some(pwnd));
+    }
 }
 
 unsafe fn is_popup_related_window(popup: HWND, other: HWND) -> bool {
@@ -1329,6 +1338,7 @@ fn tray_thread(
                 pause_btn_hwnd: HWND(std::ptr::null_mut()),
                 has_more: false,
                 visible_device_count: 0,
+                total_device_count: 0,
                 last_activation_hide: None,
             }),
         });
@@ -1417,7 +1427,7 @@ mod tests {
         d2.active_profile = "Gaming".into();
         let devices = vec![d1.clone(), d2.clone(), device("d3", "Extra", &["Default"])];
         let rows = vec![row(&d1), row(&d2)];
-        assert!(popup_layout_matches(&rows, 2, true, &devices, 2, true));
+        assert!(popup_layout_matches(&rows, 2, 3, true, &devices, 2, true));
     }
 
     #[test]
@@ -1426,26 +1436,46 @@ mod tests {
         let d2 = device("d2", "Mouse", &["Default"]);
         let devices = vec![d1.clone(), d2.clone()];
         let rows = vec![row(&d1), row(&d2)];
-        assert!(!popup_layout_matches(&rows, 2, false, &devices, 2, true));
-        assert!(!popup_layout_matches(&rows, 1, false, &devices, 2, false));
-        assert!(!popup_layout_matches(&rows, 2, true, &devices, 2, false));
+        assert!(!popup_layout_matches(&rows, 2, 2, false, &devices, 2, true));
+        assert!(!popup_layout_matches(
+            &rows, 1, 2, false, &devices, 2, false
+        ));
+        assert!(!popup_layout_matches(&rows, 2, 2, true, &devices, 2, false));
+
+        // Adding a device beyond the viewport must trigger a rebuild so "+N more" updates
+        let more_devices = vec![
+            d1.clone(),
+            d2.clone(),
+            device("d3", "Extra1", &["Default"]),
+            device("d4", "Extra2", &["Default"]),
+        ];
+        assert!(!popup_layout_matches(
+            &rows,
+            2,
+            3,
+            true,
+            &more_devices,
+            2,
+            true
+        ));
 
         let mut renamed = rows.clone();
         renamed[0].display_name = "Other".into();
         assert!(!popup_layout_matches(
-            &renamed, 2, false, &devices, 2, false
+            &renamed, 2, 2, false, &devices, 2, false
         ));
 
         let mut reordered = rows.clone();
         reordered.swap(0, 1);
         assert!(!popup_layout_matches(
-            &reordered, 2, false, &devices, 2, false
+            &reordered, 2, 2, false, &devices, 2, false
         ));
 
         let mut profiles_changed = rows.clone();
         profiles_changed[0].profiles = vec!["Default".into()];
         assert!(!popup_layout_matches(
             &profiles_changed,
+            2,
             2,
             false,
             &devices,
@@ -1455,6 +1485,7 @@ mod tests {
 
         assert!(!popup_layout_matches(
             &rows,
+            2,
             2,
             false,
             &devices[..1],

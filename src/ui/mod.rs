@@ -223,6 +223,7 @@ mod app {
         pub ui_visible: Arc<AtomicBool>,
         pub learn_target: Arc<RwLock<Option<LearnTarget>>>,
         pub on_config_applied: Arc<dyn Fn() + Send + Sync>,
+        pub on_live_edit: Arc<dyn Fn() + Send + Sync>,
         pub on_revert_config: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
         pub on_config_cleared: Arc<dyn Fn() + Send + Sync>,
         pub on_detect_changed: Arc<dyn Fn(bool) + Send + Sync>,
@@ -1822,7 +1823,7 @@ mod app {
                 self.refresh_binding_list_rows();
                 self.sync_canvas_selection();
             }
-            Some(Arc::clone(&self.bridge.on_config_applied))
+            Some(Arc::clone(&self.bridge.on_live_edit))
         }
 
         fn apply_config(&self) {
@@ -2693,6 +2694,7 @@ mod app {
             ui_visible: Arc::clone(&b.ui_visible),
             learn_target: Arc::clone(&b.learn_target),
             on_config_applied: Arc::clone(&b.on_config_applied),
+            on_live_edit: Arc::clone(&b.on_live_edit),
             on_revert_config: Arc::clone(&b.on_revert_config),
             on_config_cleared: Arc::clone(&b.on_config_cleared),
             on_detect_changed: Arc::clone(&b.on_detect_changed),
@@ -2943,14 +2945,19 @@ mod app {
             let Some(name) = name else {
                 return;
             };
+            let mut added = false;
             if let Ok(mut cfg) = st.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                     if !dev.profiles.contains_key(&name) {
                         dev.profiles.insert(name.clone(), BTreeMap::new());
                         dev.profile_order.push(name.clone());
                         dev.active_profile = name;
+                        added = true;
                     }
                 }
+            }
+            if !added {
+                return;
             }
             st.mark_unsaved("Profile added (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
@@ -3001,14 +3008,19 @@ mod app {
             let Some(name) = next else {
                 return;
             };
+            let mut copied = false;
             if let Ok(mut cfg) = st.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                     if !dev.profiles.contains_key(&name) {
                         dev.profiles.insert(name.clone(), map);
                         dev.profile_order.push(name.clone());
                         dev.active_profile = name;
+                        copied = true;
                     }
                 }
+            }
+            if !copied {
+                return;
             }
             st.mark_unsaved("Profile copied (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
@@ -3241,7 +3253,12 @@ mod app {
                 return;
             }
             (ID_BTN_REVERT, c) if c == BN_CLICKED as u16 => {
-                let revert_cb = Arc::clone(&state.borrow().bridge.on_revert_config);
+                let revert_cb = {
+                    let mut st = state.borrow_mut();
+                    st.stop_modes();
+                    st.reset_edit_layout();
+                    Arc::clone(&st.bridge.on_revert_config)
+                };
                 let result = (revert_cb)();
                 let mut st = state.borrow_mut();
                 match result {
@@ -3407,14 +3424,20 @@ mod app {
                         st.selected_device.clone(),
                         st.profile_names.get(idx.max(0) as usize).cloned(),
                     ) {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                                dev.active_profile = name;
+                                if dev.active_profile != name {
+                                    dev.active_profile = name;
+                                    changed = true;
+                                }
                             }
                         }
-                        st.mark_unsaved("Profile switched (unsaved - click Apply to save).");
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if changed {
+                            st.mark_unsaved("Profile switched (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_COMBO_ACTION, c) if c == CBN_SELCHANGE as u16 => {
@@ -3472,17 +3495,30 @@ mod app {
                         let sel_start = (sel & 0xFFFF) as usize;
                         let sel_end = ((sel >> 16) & 0xFFFF) as usize;
                         let filtered = filter_vk_choices(&st.vk_choices, &query);
+                        let show_dropdown = if filtered.is_empty() { 0 } else { 1 };
                         st.updating_vk_combo = true;
-                        st.set_vk_combo_items(&filtered);
-                        let qw = wide(&query);
-                        unsafe {
-                            let _ = SetWindowTextW(st.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
-                            let _ = SendMessageW(
-                                st.ctrls.combo_vk,
-                                CB_SETEDITSEL,
-                                Some(WPARAM(0)),
-                                Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
-                            );
+                        {
+                            let _pop = PopulatingGuard::enter(&st.populating);
+                            st.set_vk_combo_items(&filtered);
+                            let qw = wide(&query);
+                            unsafe {
+                                let _ = SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_SHOWDROPDOWN,
+                                    Some(WPARAM(show_dropdown)),
+                                    Some(LPARAM(0)),
+                                );
+                                let _ = SetWindowTextW(st.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
+                                let _ = SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_SETEDITSEL,
+                                    Some(WPARAM(0)),
+                                    Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
+                                );
+                                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                                    let _ = SetCursor(Some(cur));
+                                }
+                            }
                         }
                         st.updating_vk_combo = false;
                         st.vk_filtered_choices = filtered;
@@ -3495,19 +3531,6 @@ mod app {
                             st.selected_vk = *vk;
                             if changed && st.selected_button.is_some() {
                                 deferred_apply = st.commit_current_button_to_memory(true);
-                            }
-                        }
-                        if !st.vk_filtered_choices.is_empty() {
-                            unsafe {
-                                let _ = SendMessageW(
-                                    st.ctrls.combo_vk,
-                                    CB_SHOWDROPDOWN,
-                                    Some(WPARAM(1)),
-                                    Some(LPARAM(0)),
-                                );
-                                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
-                                    let _ = SetCursor(Some(cur));
-                                }
                             }
                         }
                     }
@@ -3666,6 +3689,7 @@ mod app {
                 }
                 (ID_BTN_PROF_REMOVE, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut removed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 if dev.profiles.len() > 1 {
@@ -3676,12 +3700,15 @@ mod app {
                                     if let Some(next) = dev.ordered_profiles().first().cloned() {
                                         dev.active_profile = next;
                                     }
+                                    removed = true;
                                 }
                             }
                         }
-                        st.mark_unsaved("Profile removed (unsaved - click Apply to save).");
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if removed {
+                            st.mark_unsaved("Profile removed (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_BIND_SORT, c) if c == BN_CLICKED as u16 => {
@@ -3743,6 +3770,7 @@ mod app {
                 }
                 (ID_BTN_PROF_UP, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 let mut order = dev.ordered_profiles();
@@ -3752,17 +3780,21 @@ mod app {
                                     if idx > 0 {
                                         order.swap(idx, idx - 1);
                                         dev.profile_order = order;
+                                        changed = true;
                                     }
                                 }
                             }
                         }
-                        st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if changed {
+                            st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_PROF_DOWN, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 let mut order = dev.ordered_profiles();
@@ -3772,13 +3804,16 @@ mod app {
                                     if idx + 1 < order.len() {
                                         order.swap(idx, idx + 1);
                                         dev.profile_order = order;
+                                        changed = true;
                                     }
                                 }
                             }
                         }
-                        st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if changed {
+                            st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_PROF_HIDE, c) if c == BN_CLICKED as u16 => {
@@ -4038,9 +4073,11 @@ mod app {
                             let old_text = SetTextColor(hdc, fg);
                             let old_font = SelectObject(hdc, HGDIOBJ(st.font.0));
                             let mut text: Vec<u16> = label.encode_utf16().collect();
+                            let dpi_y = GetDeviceCaps(Some(hdc), LOGPIXELSY).max(96);
+                            let icon_pad = ((22 * dpi_y) / 96).max(22);
                             let mut rc = dis.rcItem;
                             rc.left += 4;
-                            rc.right -= if hidden { 22 } else { 4 };
+                            rc.right -= if hidden { icon_pad } else { 4 };
                             let _ = DrawTextW(
                                 hdc,
                                 &mut text,
@@ -5121,6 +5158,24 @@ mod app {
                 if msg.message == WM_KEYDOWN {
                     let vk = msg.wParam.0 as u16;
                     if vk == VK_ESCAPE.0 {
+                        let focus = GetFocus();
+                        let in_combo_vk = {
+                            let st = state.borrow();
+                            focus == st.ctrls.combo_vk
+                                || IsChild(st.ctrls.combo_vk, focus).as_bool()
+                        };
+                        if in_combo_vk {
+                            let _pop = PopulatingGuard::enter(&populating);
+                            let mut st = state.borrow_mut();
+                            let _ = SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_SHOWDROPDOWN,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            );
+                            let k = st.selected_vk;
+                            st.select_vk(k);
+                        }
                         continue;
                     }
                     if vk == VK_RETURN.0 {

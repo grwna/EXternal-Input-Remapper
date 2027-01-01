@@ -16,7 +16,6 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 - Main-window edits (action fields, bindings, profiles, device checkboxes, layout) now take effect immediately in memory so bindings can be tested live. The **Save Button** is removed; click **Apply** (shown as **Apply*** when there are unsaved changes) to write changes permanently to `config.toml`. Closing the window hides EXIR to the tray while keeping live edits active; clicking **Revert Changes** or exiting from the tray without applying discards unsaved edits.
 - The **Key** box is now editable and filters key choices live by substring as you type, ranking prefix matches first.
-- Tray quick popup now fits the available screen height and shows a `+N more in Open Window` hint when there are more devices than fit.
 
 ### Fixed
 
