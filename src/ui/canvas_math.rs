@@ -261,9 +261,15 @@ pub fn vk_name(vk: u16) -> String {
         0x08 => "Back".into(),
         0x09 => "Tab".into(),
         0x0D => "Enter".into(),
-        0x10 | 0xA0 | 0xA1 => "Shift".into(),
-        0x11 | 0xA2 | 0xA3 => "Ctrl".into(),
-        0x12 | 0xA4 | 0xA5 => "Alt".into(),
+        0x10 => "Shift".into(),
+        0xA0 => "LShift".into(),
+        0xA1 => "RShift".into(),
+        0x11 => "Ctrl".into(),
+        0xA2 => "LCtrl".into(),
+        0xA3 => "RCtrl".into(),
+        0x12 => "Alt".into(),
+        0xA4 => "LAlt".into(),
+        0xA5 => "RAlt".into(),
         0x13 => "Pause".into(),
         0x14 => "Caps".into(),
         0x1B => "Esc".into(),
@@ -281,7 +287,8 @@ pub fn vk_name(vk: u16) -> String {
         0x2E => "Del".into(),
         0x30..=0x39 => ((vk as u8) as char).to_string(),
         0x41..=0x5A => ((vk as u8) as char).to_string(),
-        0x5B | 0x5C => "Win".into(),
+        0x5B => "Win".into(),
+        0x5C => "RWin".into(),
         0x60..=0x69 => format!("Num{}", vk - 0x60),
         0x6A => "Num*".into(),
         0x6B => "Num+".into(),
@@ -432,8 +439,8 @@ fn short_command_name(command: &str) -> String {
 pub fn format_action_short(action: &Action) -> String {
     match action {
         Action::NoChange => "No Change".into(),
-        Action::SingleKey { vk } => vk_name(*vk),
-        Action::ModifierChord { modifiers, key } => {
+        Action::SingleKey { vk, .. } => vk_name(*vk),
+        Action::ModifierChord { modifiers, key, .. } => {
             let mut parts: Vec<String> = modifiers.iter().map(|m| vk_name(*m)).collect();
             parts.push(vk_name(*key));
             parts.join("+")
@@ -453,6 +460,39 @@ pub fn format_action_short(action: &Action) -> String {
         },
         Action::ShellCommand { command, .. } => short_command_name(command),
     }
+}
+
+pub fn format_action_label_or_short(action: &Action) -> String {
+    action
+        .label()
+        .map(str::to_string)
+        .unwrap_or_else(|| format_action_short(action))
+}
+
+pub fn format_action_list_display(action: &Action) -> String {
+    match action.label() {
+        Some(label) => format!("{label} ({})", format_action_short(action)),
+        None => format_action_short(action),
+    }
+}
+
+pub fn filter_vk_choices(choices: &[(u16, String)], query: &str) -> Vec<(u16, String)> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+        return choices.to_vec();
+    }
+    let mut prefix = Vec::new();
+    let mut contains = Vec::new();
+    for item in choices {
+        let name = item.1.to_lowercase();
+        if name.starts_with(&q) {
+            prefix.push(item.clone());
+        } else if name.contains(&q) {
+            contains.push(item.clone());
+        }
+    }
+    prefix.extend(contains);
+    prefix
 }
 
 #[cfg(test)]
@@ -668,13 +708,17 @@ mod tests {
 
         assert_eq!(format_action_short(&Action::NoChange), "No Change");
         assert_eq!(
-            format_action_short(&Action::SingleKey { vk: VK_RETURN }),
+            format_action_short(&Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            }),
             "Enter"
         );
         assert_eq!(
             format_action_short(&Action::ModifierChord {
                 modifiers: vec![VK_CONTROL, VK_SHIFT],
                 key: VK_S,
+                label: None,
             }),
             "Ctrl+Shift+S"
         );
@@ -684,6 +728,7 @@ mod tests {
                     name: "Gaming".into()
                 },
                 target_device: None,
+                label: None,
             }),
             "Gaming"
         );
@@ -691,6 +736,7 @@ mod tests {
             format_action_short(&Action::ProfileSwitch {
                 mode: ProfileSwitchMode::TogglePopup,
                 target_device: None,
+                label: None,
             }),
             "Popup"
         );
@@ -700,9 +746,70 @@ mod tests {
                 args: None,
                 working_dir: None,
                 hide_window: true,
+                label: None,
             }),
             "script.exe"
         );
+    }
+
+    #[test]
+    fn vk_name_distinguishes_left_right_modifiers() {
+        assert_eq!(vk_name(0x10), "Shift");
+        assert_eq!(vk_name(0xA0), "LShift");
+        assert_eq!(vk_name(0xA1), "RShift");
+        assert_eq!(vk_name(0x11), "Ctrl");
+        assert_eq!(vk_name(0xA2), "LCtrl");
+        assert_eq!(vk_name(0xA3), "RCtrl");
+        assert_eq!(vk_name(0x12), "Alt");
+        assert_eq!(vk_name(0xA4), "LAlt");
+        assert_eq!(vk_name(0xA5), "RAlt");
+        assert_eq!(vk_name(0x5B), "Win");
+        assert_eq!(vk_name(0x5C), "RWin");
+    }
+
+    #[test]
+    fn filter_vk_choices_ranks_prefix_before_substring() {
+        let choices = vec![
+            (0xA0, "LShift".into()),
+            (0x10, "Shift".into()),
+            (0x20, "Space".into()),
+            (0xA1, "RShift".into()),
+        ];
+        let all = filter_vk_choices(&choices, "   ");
+        assert_eq!(all, choices);
+
+        let names = |q: &str| -> Vec<String> {
+            filter_vk_choices(&choices, q)
+                .into_iter()
+                .map(|(_, name)| name)
+                .collect()
+        };
+        assert_eq!(names("sh"), vec!["Shift", "LShift", "RShift"]);
+        assert_eq!(names("S"), vec!["Shift", "Space", "LShift", "RShift"]);
+    }
+
+    #[test]
+    fn format_action_label_display() {
+        let unlabeled = Action::SingleKey {
+            vk: 0x41,
+            label: None,
+        };
+        assert_eq!(format_action_label_or_short(&unlabeled), "A");
+        assert_eq!(format_action_list_display(&unlabeled), "A");
+
+        let labeled = Action::SingleKey {
+            vk: 0x41,
+            label: Some("  App X popup  ".into()),
+        };
+        assert_eq!(format_action_label_or_short(&labeled), "App X popup");
+        assert_eq!(format_action_list_display(&labeled), "App X popup (A)");
+
+        let blank = Action::SingleKey {
+            vk: 0x41,
+            label: Some("   ".into()),
+        };
+        assert_eq!(format_action_label_or_short(&blank), "A");
+        assert_eq!(format_action_list_display(&blank), "A");
     }
 
     #[test]

@@ -1,8 +1,9 @@
 use crate::config::{ButtonConfig, RectF};
 use crate::input::{Action, InputTrigger};
 use crate::ui::canvas_math::{
-    apply_drag_resize, format_action_short, format_trigger_short, hit_test_button, norm_to_px,
-    px_to_norm, scaled_fit_rect, HitZone, PixelRect, MAX_ZOOM, MIN_BUTTON_NORM, MIN_ZOOM,
+    apply_drag_resize, format_action_label_or_short, format_trigger_short, hit_test_button,
+    norm_to_px, px_to_norm, scaled_fit_rect, HitZone, PixelRect, MAX_ZOOM, MIN_BUTTON_NORM,
+    MIN_ZOOM,
 };
 use crate::ui::image::LoadedImage;
 use crate::win32::wide;
@@ -491,7 +492,7 @@ unsafe fn paint_canvas(hwnd: HWND, st: &CanvasState) {
         let action_str = st
             .actions
             .get(&btn.id)
-            .map(format_action_short)
+            .map(format_action_label_or_short)
             .unwrap_or_else(|| "No Change".into());
 
         let mut top_buf: Vec<u16> = trig_str.encode_utf16().collect();

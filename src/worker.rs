@@ -18,6 +18,7 @@ impl ShellJob {
                 args,
                 working_dir,
                 hide_window,
+                ..
             } => Some(Self {
                 command: command.clone(),
                 args: args.clone(),
@@ -298,6 +299,7 @@ mod tests {
             args: Some("hello".into()),
             working_dir: None,
             hide_window: true,
+            label: None,
         };
         worker.submit(ShellJob::from_action(&action).unwrap());
         assert!(ShellJob::from_action(&Action::NoChange).is_none());

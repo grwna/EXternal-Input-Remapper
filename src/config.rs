@@ -428,6 +428,7 @@ impl AppConfig {
                     if let Action::ProfileSwitch {
                         mode: ProfileSwitchMode::DirectProfile { name },
                         target_device,
+                        ..
                     } = action
                     {
                         let targets_dev = match target_device.as_deref() {
@@ -879,12 +880,19 @@ mod tests {
 
     fn sample_config() -> AppConfig {
         let mut kb_default = BTreeMap::new();
-        kb_default.insert("btn_a".into(), Action::SingleKey { vk: VK_RETURN });
+        kb_default.insert(
+            "btn_a".into(),
+            Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            },
+        );
         kb_default.insert(
             "btn_b".into(),
             Action::ModifierChord {
                 modifiers: vec![VK_CONTROL, VK_SHIFT],
                 key: VK_S,
+                label: None,
             },
         );
         kb_default.insert(
@@ -894,6 +902,7 @@ mod tests {
                 args: Some("notes.txt".into()),
                 working_dir: None,
                 hide_window: true,
+                label: None,
             },
         );
 
@@ -903,6 +912,7 @@ mod tests {
             Action::ProfileSwitch {
                 mode: ProfileSwitchMode::NextProfile,
                 target_device: None,
+                label: None,
             },
         );
         kb_gaming.insert(
@@ -912,6 +922,7 @@ mod tests {
                     name: "Default".into(),
                 },
                 target_device: Some("mouse_1".into()),
+                label: None,
             },
         );
         kb_gaming.insert("btn_c".into(), Action::NoChange);
@@ -989,6 +1000,7 @@ mod tests {
             Action::ProfileSwitch {
                 mode: ProfileSwitchMode::TogglePause,
                 target_device: None,
+                label: None,
             },
         );
         mouse_profiles.insert("Default".into(), mouse_default);
@@ -1107,6 +1119,7 @@ command = "cmd.exe"
                 args: None,
                 working_dir: None,
                 hide_window: true,
+                label: None,
             }
         );
     }
@@ -1164,7 +1177,10 @@ command = "cmd.exe"
 
         assert_eq!(
             cfg.resolve_action("kb_1", mapped_kb),
-            ResolvedAction::Action(Action::SingleKey { vk: VK_RETURN })
+            ResolvedAction::Action(Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            })
         );
         assert_eq!(
             cfg.resolve_action("kb_1", unmapped_kb),
@@ -1411,6 +1427,7 @@ command = "cmd.exe"
                         name: "Default".into(),
                     },
                     target_device: None,
+                    label: None,
                 },
             );
         assert!(cfg.rename_profile("mouse_1", "Default", "Work"));
@@ -1422,6 +1439,7 @@ command = "cmd.exe"
                     name: "Work".into(),
                 },
                 target_device: Some("mouse_1".into()),
+                label: None,
             }
         );
         assert_eq!(
@@ -1431,6 +1449,7 @@ command = "cmd.exe"
                     name: "Work".into(),
                 },
                 target_device: None,
+                label: None,
             }
         );
         assert!(cfg.devices["kb_1"].profiles.contains_key("Default"));

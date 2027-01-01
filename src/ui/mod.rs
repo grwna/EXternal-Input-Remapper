@@ -51,7 +51,7 @@ mod app {
     use crate::input::{Action, InputTrigger, MouseTrigger, ProfileSwitchMode};
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
     use crate::ui::canvas_math::{
-        auto_grid_rect, format_action_short, format_trigger_short, next_wheel_zoom, vk_name,
+        auto_grid_rect, format_action_list_display, format_trigger_short, next_wheel_zoom, vk_name,
     };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
@@ -490,7 +490,7 @@ mod app {
         format!(
             "{}   ->   {}",
             format_trigger_short(&btn.trigger),
-            format_action_short(action)
+            format_action_list_display(action)
         )
     }
 
@@ -1202,11 +1202,11 @@ mod app {
 
                     let type_idx = match &action {
                         Action::NoChange => 0usize,
-                        Action::SingleKey { vk } => {
+                        Action::SingleKey { vk, .. } => {
                             self.select_vk(*vk);
                             1
                         }
-                        Action::ModifierChord { modifiers, key } => {
+                        Action::ModifierChord { modifiers, key, .. } => {
                             self.select_vk(*key);
                             for &m in modifiers {
                                 let target = match m {
@@ -1230,6 +1230,7 @@ mod app {
                         Action::ProfileSwitch {
                             mode,
                             target_device,
+                            ..
                         } => {
                             let dev_idx = target_device
                                 .as_deref()
@@ -1278,6 +1279,7 @@ mod app {
                             args,
                             working_dir,
                             hide_window,
+                            ..
                         } => {
                             let cw = wide(command);
                             let aw = wide(args.as_deref().unwrap_or(""));
@@ -1625,9 +1627,16 @@ mod app {
                     }
                     let key = selected_vk();
                     if modifiers.is_empty() {
-                        Action::SingleKey { vk: key }
+                        Action::SingleKey {
+                            vk: key,
+                            label: None,
+                        }
                     } else {
-                        Action::ModifierChord { modifiers, key }
+                        Action::ModifierChord {
+                            modifiers,
+                            key,
+                            label: None,
+                        }
                     }
                 }
                 2 => {
@@ -1671,6 +1680,7 @@ mod app {
                     Action::ProfileSwitch {
                         mode,
                         target_device,
+                        label: None,
                     }
                 }
                 3 => {
@@ -1692,6 +1702,7 @@ mod app {
                             Some(dir)
                         },
                         hide_window: checked(self.ctrls.chk_shell_hide),
+                        label: None,
                     }
                 }
                 _ => Action::NoChange,

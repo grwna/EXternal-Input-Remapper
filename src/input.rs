@@ -89,15 +89,21 @@ pub enum Action {
     NoChange,
     SingleKey {
         vk: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     ModifierChord {
         modifiers: Vec<u16>,
         key: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     ProfileSwitch {
         mode: ProfileSwitchMode,
         #[serde(default)]
         target_device: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
     ShellCommand {
         command: String,
@@ -107,7 +113,23 @@ pub enum Action {
         working_dir: Option<String>,
         #[serde(default = "default_hide_window")]
         hide_window: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        label: Option<String>,
     },
+}
+
+impl Action {
+    pub fn label(&self) -> Option<&str> {
+        match self {
+            Action::SingleKey { label, .. }
+            | Action::ModifierChord { label, .. }
+            | Action::ProfileSwitch { label, .. }
+            | Action::ShellCommand { label, .. } => {
+                label.as_deref().map(str::trim).filter(|s| !s.is_empty())
+            }
+            Action::NoChange => None,
+        }
+    }
 }
 
 // Output of the tracker, applied by the platform emitter
@@ -127,9 +149,13 @@ pub fn test_remap_action(trigger: InputTrigger) -> Option<Action> {
     let chord = || Action::ModifierChord {
         modifiers: vec![VK_CONTROL, VK_SHIFT],
         key: VK_S,
+        label: None,
     };
     match trigger {
-        InputTrigger::Mouse(MouseTrigger::XButton1) => Some(Action::SingleKey { vk: VK_RETURN }),
+        InputTrigger::Mouse(MouseTrigger::XButton1) => Some(Action::SingleKey {
+            vk: VK_RETURN,
+            label: None,
+        }),
         InputTrigger::Key(KeyTrigger {
             scancode: SC_ENTER,
             extended: true,
@@ -186,17 +212,17 @@ impl HeldKeyTracker {
         if self.is_held(trigger) {
             // Auto-repeat: only SingleKey mirrors it
             return match action {
-                Action::SingleKey { vk } => vec![Output::KeyDown(*vk)],
+                Action::SingleKey { vk, .. } => vec![Output::KeyDown(*vk)],
                 _ => Vec::new(),
             };
         }
         match action {
             Action::NoChange => Vec::new(),
-            Action::SingleKey { vk } => {
+            Action::SingleKey { vk, .. } => {
                 self.held.push((trigger, vec![*vk]));
                 vec![Output::KeyDown(*vk)]
             }
-            Action::ModifierChord { modifiers, key } => {
+            Action::ModifierChord { modifiers, key, .. } => {
                 let mut seq = modifiers.clone();
                 seq.push(*key);
                 let out = seq.iter().map(|vk| Output::KeyDown(*vk)).collect();
@@ -206,6 +232,7 @@ impl HeldKeyTracker {
             Action::ProfileSwitch {
                 mode,
                 target_device,
+                ..
             } => {
                 self.held.push((trigger, Vec::new()));
                 vec![Output::ProfileSwitch {
@@ -223,8 +250,8 @@ impl HeldKeyTracker {
     fn tap(action: &Action) -> Vec<Output> {
         match action {
             Action::NoChange => Vec::new(),
-            Action::SingleKey { vk } => vec![Output::KeyDown(*vk), Output::KeyUp(*vk)],
-            Action::ModifierChord { modifiers, key } => {
+            Action::SingleKey { vk, .. } => vec![Output::KeyDown(*vk), Output::KeyUp(*vk)],
+            Action::ModifierChord { modifiers, key, .. } => {
                 let mut out: Vec<Output> = modifiers.iter().map(|m| Output::KeyDown(*m)).collect();
                 out.push(Output::KeyDown(*key));
                 out.push(Output::KeyUp(*key));
@@ -234,6 +261,7 @@ impl HeldKeyTracker {
             Action::ProfileSwitch {
                 mode,
                 target_device,
+                ..
             } => vec![Output::ProfileSwitch {
                 mode: mode.clone(),
                 target_device: target_device.clone(),
@@ -418,7 +446,10 @@ mod tests {
     #[test]
     fn single_key_hold_through() {
         let mut t = HeldKeyTracker::new();
-        let a = Action::SingleKey { vk: 0x41 };
+        let a = Action::SingleKey {
+            vk: 0x41,
+            label: None,
+        };
         assert_eq!(t.on_event(key(1), true, &a), vec![Output::KeyDown(0x41)]);
         assert_eq!(t.on_event(key(1), true, &a), vec![Output::KeyDown(0x41)]);
         assert_eq!(t.on_event(key(1), false, &a), vec![Output::KeyUp(0x41)]);
@@ -432,6 +463,7 @@ mod tests {
         let a = Action::ModifierChord {
             modifiers: vec![1, 2],
             key: 3,
+            label: None,
         };
         assert_eq!(
             t.on_event(key(1), true, &a),
@@ -451,6 +483,7 @@ mod tests {
         let a = Action::ModifierChord {
             modifiers: vec![1],
             key: 2,
+            label: None,
         };
         assert_eq!(
             t.on_event(w, true, &a),
@@ -462,7 +495,7 @@ mod tests {
             ])
         );
         assert!(t.is_empty());
-        let s = Action::SingleKey { vk: 9 };
+        let s = Action::SingleKey { vk: 9, label: None };
         assert_eq!(
             t.on_event(w, true, &s),
             vec![Output::KeyDown(9), Output::KeyUp(9)]
@@ -475,6 +508,7 @@ mod tests {
         let p = Action::ProfileSwitch {
             mode: ProfileSwitchMode::DirectProfile { name: "x".into() },
             target_device: None,
+            label: None,
         };
         assert_eq!(t.on_event(key(1), true, &p).len(), 1);
         assert!(t.on_event(key(1), true, &p).is_empty());
@@ -484,6 +518,7 @@ mod tests {
             args: None,
             working_dir: None,
             hide_window: true,
+            label: None,
         };
         assert_eq!(t.on_event(key(2), true, &s), vec![Output::Shell(s.clone())]);
         assert!(t.on_event(key(2), true, &s).is_empty());
@@ -492,13 +527,21 @@ mod tests {
     #[test]
     fn release_all_reverse_order() {
         let mut t = HeldKeyTracker::new();
-        t.on_event(key(1), true, &Action::SingleKey { vk: 10 });
+        t.on_event(
+            key(1),
+            true,
+            &Action::SingleKey {
+                vk: 10,
+                label: None,
+            },
+        );
         t.on_event(
             key(2),
             true,
             &Action::ModifierChord {
                 modifiers: vec![20],
                 key: 21,
+                label: None,
             },
         );
         assert_eq!(
@@ -522,9 +565,17 @@ mod tests {
             &Action::ProfileSwitch {
                 mode: ProfileSwitchMode::TogglePause,
                 target_device: None,
+                label: None,
             },
         );
-        t.on_event(key_btn, true, &Action::SingleKey { vk: VK_RETURN });
+        t.on_event(
+            key_btn,
+            true,
+            &Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            },
+        );
         t.on_event(
             shell_btn,
             true,
@@ -533,6 +584,7 @@ mod tests {
                 args: None,
                 working_dir: None,
                 hide_window: true,
+                label: None,
             },
         );
 
@@ -671,5 +723,48 @@ mod tests {
             }
         );
         assert_ne!(raw_pause_e1, raw_lctrl);
+    }
+
+    #[test]
+    fn action_label_serde_roundtrip_and_backcompat() {
+        let raw = "[SingleKey]\nvk = 65\n";
+        let parsed: Action = toml::from_str(raw).unwrap();
+        assert_eq!(
+            parsed,
+            Action::SingleKey {
+                vk: 65,
+                label: None,
+            }
+        );
+        assert_eq!(parsed.label(), None);
+
+        let serialized = toml::to_string(&parsed).unwrap();
+        assert!(!serialized.contains("label"));
+
+        let labeled = Action::SingleKey {
+            vk: 65,
+            label: Some("App X popup".into()),
+        };
+        let text = toml::to_string(&labeled).unwrap();
+        let back: Action = toml::from_str(&text).unwrap();
+        assert_eq!(back, labeled);
+        assert_eq!(back.label(), Some("App X popup"));
+
+        let padded = Action::ProfileSwitch {
+            mode: ProfileSwitchMode::NextProfile,
+            target_device: None,
+            label: Some("  Rename  ".into()),
+        };
+        assert_eq!(padded.label(), Some("Rename"));
+
+        let blank = Action::ShellCommand {
+            command: "cmd.exe".into(),
+            args: None,
+            working_dir: None,
+            hide_window: true,
+            label: Some("   ".into()),
+        };
+        assert_eq!(blank.label(), None);
+        assert_eq!(Action::NoChange.label(), None);
     }
 }
