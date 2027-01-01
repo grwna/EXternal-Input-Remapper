@@ -11,6 +11,9 @@ on:
 
 permissions: {}
 
+env:
+  RUST_VERSION: "1.100.1"
+
 jobs:
   check-linux-gnu:
     runs-on: ubuntu-24.04
@@ -31,8 +34,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
 
-      - name: Add Windows GNU Rust target
-        run: rustup target add x86_64-pc-windows-gnu
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-gnu
+          rustup default "$RUST_VERSION"
 
       - name: Run checks
         run: tools/check.sh all
@@ -50,6 +55,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install $env:RUST_VERSION --profile minimal --component clippy
+          rustup default $env:RUST_VERSION
 
       - name: Lint (MSVC)
         run: cargo clippy --locked --all-targets -- -D warnings

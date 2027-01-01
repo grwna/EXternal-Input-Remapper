@@ -10,6 +10,9 @@ on:
 
 permissions: {}
 
+env:
+  RUST_VERSION: "1.100.1"
+
 jobs:
   ci:
     uses: ./.github/workflows/ci.yml
@@ -36,8 +39,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
 
-      - name: Add Windows GNU Rust target
-        run: rustup target add x86_64-pc-windows-gnu
+      - name: Install pinned Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --target x86_64-pc-windows-gnu
+          rustup default "$RUST_VERSION"
 
       - name: Build and package release assets
         run: tools/package_release.sh --tag "$GITHUB_REF_NAME"

@@ -1,3 +1,23 @@
+<p align="center">
+  <img src="assets/exir.png" alt="EXIR icon" width="128" />
+</p>
+
+<br />
+
+<p align="center">
+  <a href="https://github.com/grwna/EXternal-Input-Remapper/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/grwna/EXternal-Input-Remapper/ci.yml?branch=main&style=flat-square&label=build" alt="CI Build" /></a>
+  <a href="https://github.com/grwna/EXternal-Input-Remapper/releases/latest"><img src="https://img.shields.io/github/v/release/grwna/EXternal-Input-Remapper?style=flat-square&label=release" alt="Latest Release" /></a>
+  <a href="https://github.com/grwna/EXternal-Input-Remapper/releases"><img src="https://img.shields.io/github/downloads/grwna/EXternal-Input-Remapper/total?style=flat-square&label=downloads" alt="Downloads" /></a>
+  <br />
+  <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square" alt="Platform: Windows 10/11 x64" />
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/grwna/EXternal-Input-Remapper?style=flat-square&label=license" alt="License" /></a>
+  <img src="https://img.shields.io/badge/written%20in-Rust-DEA584?style=flat-square" alt="Written in Rust" />
+  <br />
+  <img src="https://img.shields.io/github/languages/code-size/grwna/EXternal-Input-Remapper?style=flat-square&label=code%20size" alt="Code Size" />
+  <img src="https://img.shields.io/github/last-commit/grwna/EXternal-Input-Remapper/main?style=flat-square&label=last%20commit" alt="Last Commit" />
+  <img src="https://img.shields.io/github/commit-activity/m/grwna/EXternal-Input-Remapper?style=flat-square&label=commit%20activity" alt="Commit Activity" />
+</p>
+
 # EXIR - EXternal Input Remapper
 
 Native Windows 10/11 input remapper in Rust. Remaps external USB keyboards/numpads (via a one-time `WinUSB` setup, USB only) and mouse buttons under independent per-device profiles without kernel filter drivers (`Interception`) or DLL injection.

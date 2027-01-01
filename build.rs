@@ -24,18 +24,34 @@ fn find_msvc_rc() -> PathBuf {
     PathBuf::from("rc.exe")
 }
 
+fn verify_manifest_version(manifest_dir: &std::path::Path) {
+    let pkg_version = env::var("CARGO_PKG_VERSION").expect("CARGO_PKG_VERSION not set");
+    let core_version = pkg_version.split('-').next().unwrap_or(&pkg_version);
+    let expected = format!("version=\"{core_version}.0\"");
+    let manifest_path = manifest_dir.join("assets").join("app.manifest");
+    let manifest = std::fs::read_to_string(&manifest_path)
+        .unwrap_or_else(|e| panic!("failed to read {}: {e}", manifest_path.display()));
+    assert!(
+        manifest.contains(&expected),
+        "assets/app.manifest assemblyIdentity must match Cargo.toml version (expected {expected})"
+    );
+}
+
 fn main() {
+    println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=assets/app.manifest");
     println!("cargo:rerun-if-changed=assets/app.rc");
     println!("cargo:rerun-if-changed=assets/exir.ico");
     println!("cargo:rerun-if-changed=assets/exir-hollow.ico");
+
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
+    verify_manifest_version(&manifest_dir);
 
     let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
     if target_os != "windows" {
         return;
     }
 
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
     let rc_path = manifest_dir.join("assets").join("app.rc");
