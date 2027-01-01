@@ -495,6 +495,32 @@ pub fn filter_vk_choices(choices: &[(u16, String)], query: &str) -> Vec<(u16, St
     prefix
 }
 
+// Computes the UTF-16 range deleted by Ctrl+Backspace in an edit control
+pub fn prev_word_delete_range(units: &[u16], sel_start: usize, sel_end: usize) -> (usize, usize) {
+    let start = sel_start.min(units.len());
+    let end = sel_end.min(units.len());
+    if start != end {
+        return (start.min(end), start.max(end));
+    }
+    if start == 0 {
+        return (0, 0);
+    }
+    let is_ws = |u: u16| char::from_u32(u as u32).is_some_and(char::is_whitespace);
+    let is_word =
+        |u: u16| char::from_u32(u as u32).is_some_and(|c| c.is_alphanumeric() || c == '_');
+    let mut i = start;
+    while i > 0 && is_ws(units[i - 1]) {
+        i -= 1;
+    }
+    if i > 0 {
+        let target_word = is_word(units[i - 1]);
+        while i > 0 && !is_ws(units[i - 1]) && is_word(units[i - 1]) == target_word {
+            i -= 1;
+        }
+    }
+    (i, start)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -829,6 +855,23 @@ mod tests {
         assert!((zoomed_out - 0.85).abs() < 1e-6);
         assert_eq!(next_wheel_zoom(true, 1.95, MK_CONTROL, 120), Some(MAX_ZOOM));
         assert_eq!(next_wheel_zoom(true, 0.3, MK_CONTROL, -120), Some(MIN_ZOOM));
+    }
+
+    #[test]
+    fn prev_word_delete_range_handles_words_spaces_punctuation_and_selection() {
+        let utf16 = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
+        assert_eq!(prev_word_delete_range(&utf16(""), 0, 0), (0, 0));
+        assert_eq!(prev_word_delete_range(&utf16("Shift"), 5, 5), (0, 5));
+        assert_eq!(
+            prev_word_delete_range(&utf16("App X popup"), 11, 11),
+            (6, 11)
+        );
+        assert_eq!(prev_word_delete_range(&utf16("foo   "), 6, 6), (0, 6));
+        let path = utf16(r"C:\Tools\app");
+        assert_eq!(prev_word_delete_range(&path, 12, 12), (9, 12));
+        assert_eq!(prev_word_delete_range(&path, 9, 9), (8, 9));
+        assert_eq!(prev_word_delete_range(&utf16("hello world"), 2, 7), (2, 7));
+        assert_eq!(prev_word_delete_range(&utf16("hello world"), 7, 2), (2, 7));
     }
 
     #[test]

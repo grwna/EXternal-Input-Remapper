@@ -52,7 +52,7 @@ mod app {
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
     use crate::ui::canvas_math::{
         auto_grid_rect, filter_vk_choices, format_action_list_display, format_trigger_short,
-        next_wheel_zoom, vk_name,
+        next_wheel_zoom, prev_word_delete_range, vk_name,
     };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
@@ -89,32 +89,33 @@ mod app {
         OPENFILENAMEW,
     };
     use windows::Win32::UI::Controls::{
-        InitCommonControlsEx, DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES,
-        INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
+        InitCommonControlsEx, DRAWITEMSTRUCT, EM_GETSEL, EM_REPLACESEL, EM_SETSEL,
+        ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        EnableWindow, GetFocus, GetKeyState, MapVirtualKeyW, MAPVK_VSC_TO_VK_EX, VK_ESCAPE,
-        VK_RETURN,
+        EnableWindow, GetFocus, GetKeyState, MapVirtualKeyW, MAPVK_VSC_TO_VK_EX, VK_BACK,
+        VK_ESCAPE, VK_RETURN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
-        GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsChild,
-        IsDialogMessageW, IsWindow, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
-        RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
-        SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
-        BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS,
-        CBN_SELCHANGE, CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
-        CB_GETEDITSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW,
-        CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG,
-        ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
-        LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT,
-        LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION,
-        MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER,
-        SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
-        WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM,
-        WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY,
-        WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD,
-        WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+        GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, LoadCursorW,
+        MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetCursor,
+        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+        TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
+        CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS, CBN_SELCHANGE, CBS_AUTOHSCROLL, CBS_DROPDOWN,
+        CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_GETEDITSEL, CB_RESETCONTENT, CB_SETCURSEL,
+        CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL,
+        ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE,
+        LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR,
+        LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
+        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE,
+        MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
+        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
+        WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
+        WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE, WM_SYSCHAR,
+        WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
+        WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
@@ -1266,7 +1267,6 @@ mod app {
                         Some(LPARAM(0)),
                     );
                     let default_vk = self.vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
-                    self.select_vk(default_vk);
                     let _ = SendMessageW(
                         self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
@@ -1275,7 +1275,10 @@ mod app {
                     );
 
                     let type_idx = match &action {
-                        Action::NoChange => 0usize,
+                        Action::NoChange => {
+                            self.select_vk(default_vk);
+                            0usize
+                        }
                         Action::SingleKey { vk, .. } => {
                             self.select_vk(*vk);
                             1
@@ -1306,6 +1309,7 @@ mod app {
                             target_device,
                             ..
                         } => {
+                            self.select_vk(default_vk);
                             let dev_idx = target_device
                                 .as_deref()
                                 .and_then(|td| {
@@ -1355,6 +1359,7 @@ mod app {
                             hide_window,
                             ..
                         } => {
+                            self.select_vk(default_vk);
                             let cw = wide(command);
                             let aw = wide(args.as_deref().unwrap_or(""));
                             let dw = wide(working_dir.as_deref().unwrap_or(""));
@@ -1408,6 +1413,12 @@ mod app {
             unsafe {
                 let _ = SendMessageW(
                     self.ctrls.combo_vk,
+                    WM_SETREDRAW,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                );
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
                     CB_RESETCONTENT,
                     Some(WPARAM(0)),
                     Some(LPARAM(0)),
@@ -1421,6 +1432,13 @@ mod app {
                         Some(LPARAM(lw.as_ptr() as isize)),
                     );
                 }
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
+                    WM_SETREDRAW,
+                    Some(WPARAM(1)),
+                    Some(LPARAM(0)),
+                );
+                let _ = InvalidateRect(Some(self.ctrls.combo_vk), None, true);
             }
         }
 
@@ -1429,18 +1447,25 @@ mod app {
             if vk == 0 {
                 return;
             }
+            let mut choices_changed = false;
             if !self.vk_choices.iter().any(|(k, _)| *k == vk) {
                 self.vk_choices.push((vk, vk_name(vk)));
+                choices_changed = true;
             }
             self.selected_vk = vk;
-            self.vk_filtered_choices = self.vk_choices.clone();
+            let needs_repopulate = choices_changed || self.vk_filtered_choices != self.vk_choices;
+            if needs_repopulate {
+                self.vk_filtered_choices = self.vk_choices.clone();
+            }
             let idx = self
                 .vk_filtered_choices
                 .iter()
                 .position(|(k, _)| *k == vk)
                 .unwrap_or(0);
             self.updating_vk_combo = true;
-            self.set_vk_combo_items(&self.vk_filtered_choices);
+            if needs_repopulate {
+                self.set_vk_combo_items(&self.vk_filtered_choices);
+            }
             unsafe {
                 let _ = SendMessageW(
                     self.ctrls.combo_vk,
@@ -5101,7 +5126,10 @@ mod app {
                     continue;
                 }
                 if msg.message == WM_CHAR
-                    && (!is_editable_edit(msg.hwnd) || msg.wParam.0 == 0x0D || msg.wParam.0 == 0x1B)
+                    && (!is_editable_edit(msg.hwnd)
+                        || msg.wParam.0 == 0x0D
+                        || msg.wParam.0 == 0x1B
+                        || msg.wParam.0 == 0x7F)
                 {
                     continue;
                 }
@@ -5157,6 +5185,48 @@ mod app {
                 }
                 if msg.message == WM_KEYDOWN {
                     let vk = msg.wParam.0 as u16;
+                    if vk == VK_BACK.0
+                        && (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0
+                        && (GetKeyState(VK_MENU as i32) as u16 & 0x8000) == 0
+                    {
+                        let focus = GetFocus();
+                        if is_editable_edit(focus) {
+                            let mut start: u32 = 0;
+                            let mut end: u32 = 0;
+                            let _ = SendMessageW(
+                                focus,
+                                EM_GETSEL,
+                                Some(WPARAM(&mut start as *mut u32 as usize)),
+                                Some(LPARAM(&mut end as *mut u32 as isize)),
+                            );
+                            let len = GetWindowTextLengthW(focus);
+                            let units = if len > 0 {
+                                let mut buf = vec![0u16; (len as usize) + 1];
+                                let copied = GetWindowTextW(focus, &mut buf) as usize;
+                                buf.truncate(copied);
+                                buf
+                            } else {
+                                Vec::new()
+                            };
+                            let (del_start, del_end) =
+                                prev_word_delete_range(&units, start as usize, end as usize);
+                            if del_start < del_end {
+                                let _ = SendMessageW(
+                                    focus,
+                                    EM_SETSEL,
+                                    Some(WPARAM(del_start)),
+                                    Some(LPARAM(del_end as isize)),
+                                );
+                                let _ = SendMessageW(
+                                    focus,
+                                    EM_REPLACESEL,
+                                    Some(WPARAM(1)),
+                                    Some(LPARAM(w!("").as_ptr() as isize)),
+                                );
+                            }
+                            continue;
+                        }
+                    }
                     if vk == VK_ESCAPE.0 {
                         let focus = GetFocus();
                         let in_combo_vk = {
