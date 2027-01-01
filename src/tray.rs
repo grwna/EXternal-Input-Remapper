@@ -11,10 +11,11 @@ use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, ReleaseDC,
-    SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, DEFAULT_CHARSET,
-    DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC, HFONT, HGDIOBJ, LOGPIXELSY,
-    OUT_DEFAULT_PRECIS, TRANSPARENT,
+    CreateFontW, DeleteObject, GetDC, GetDeviceCaps, GetSysColor, GetSysColorBrush, RedrawWindow,
+    ReleaseDC, SetBkColor, SetBkMode, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE,
+    DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, FW_SEMIBOLD, HDC, HFONT, HGDIOBJ,
+    LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE, RDW_FRAME, RDW_INVALIDATE,
+    TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::{
@@ -30,17 +31,18 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DestroyWindow, DispatchMessageW, FindWindowW, GetAncestor, GetCursorPos, GetMessageW,
     GetParent, GetWindow, GetWindowLongPtrW, IsChild, IsDialogMessageW, LoadCursorW, PostMessageW,
     PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
-    SetMenuDefaultItem, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW,
-    TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST,
-    CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN, GA_ROOTOWNER, GWLP_USERDATA,
-    GW_OWNER, HMENU, HWND_TOPMOST, IDC_ARROW, MF_BYCOMMAND, MF_CHECKED, MF_GRAYED, MF_POPUP,
-    MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA, SWP_NOACTIVATE, SW_HIDE, SW_SHOW,
-    SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, TPM_BOTTOMALIGN, TPM_LEFTALIGN,
-    TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_CTLCOLORSTATIC,
-    WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_NULL, WM_RBUTTONUP, WM_SETFONT,
-    WNDCLASSW, WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_OVERLAPPEDWINDOW, WS_POPUP, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    SetMenuDefaultItem, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
+    SystemParametersInfoW, TrackPopupMenu, TranslateMessage, BN_CLICKED, BS_PUSHBUTTON,
+    CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL, CB_SHOWDROPDOWN,
+    GA_ROOTOWNER, GWLP_USERDATA, GW_OWNER, HMENU, HWND_TOPMOST, IDC_ARROW, MF_BYCOMMAND,
+    MF_CHECKED, MF_GRAYED, MF_POPUP, MF_SEPARATOR, MF_STRING, MF_UNCHECKED, MSG, SPI_GETWORKAREA,
+    SWP_NOACTIVATE, SW_HIDE, SW_SHOW, SW_SHOWNORMAL, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WA_INACTIVE,
+    WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CANCELMODE, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_CTLCOLORSTATIC, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONUP,
+    WM_NULL, WM_RBUTTONUP, WM_SETFONT, WM_SETREDRAW, WNDCLASSW, WS_BORDER, WS_CHILD,
+    WS_CLIPCHILDREN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_TABSTOP,
+    WS_VISIBLE, WS_VSCROLL,
 };
 
 pub const TRAY_WINDOW_CLASS: &str = "ExirTrayWindow";
@@ -80,6 +82,7 @@ pub struct TrayDeviceItem {
     pub display_name: String,
     pub active_profile: String,
     pub profiles: Vec<String>,
+    pub menu_profiles: Vec<String>,
     pub connected: bool,
 }
 
@@ -116,7 +119,11 @@ struct PopupCombo {
     ctrl_id: u16,
     hwnd: HWND,
     device_id: String,
+    display_name: String,
     profiles: Vec<String>,
+    connected: bool,
+    connected_hwnd: HWND,
+    active_profile: String,
 }
 
 struct PopupState {
@@ -126,7 +133,56 @@ struct PopupState {
     header_font: HFONT,
     controls: Vec<HWND>,
     combos: Vec<PopupCombo>,
+    paused: bool,
+    status_hwnd: HWND,
+    pause_btn_hwnd: HWND,
+    has_more: bool,
+    visible_device_count: usize,
     last_activation_hide: Option<Instant>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PopupRowLayout {
+    id: String,
+    display_name: String,
+    profiles: Vec<String>,
+}
+
+fn popup_visible_plan(device_count: usize, avail_list_h: i32) -> (usize, bool) {
+    if device_count == 0 {
+        return (0, false);
+    }
+    let max_rows = (avail_list_h / POPUP_ROW_HEIGHT).max(1) as usize;
+    let visible_count = if device_count > max_rows {
+        let with_more = ((avail_list_h - 22).max(POPUP_ROW_HEIGHT) / POPUP_ROW_HEIGHT) as usize;
+        with_more.clamp(1, device_count)
+    } else {
+        device_count
+    };
+    (visible_count, device_count > visible_count)
+}
+
+fn popup_layout_matches(
+    cached_rows: &[PopupRowLayout],
+    cached_visible_count: usize,
+    cached_has_more: bool,
+    devices: &[TrayDeviceItem],
+    visible_count: usize,
+    has_more: bool,
+) -> bool {
+    if cached_visible_count != visible_count
+        || cached_has_more != has_more
+        || cached_rows.len() != visible_count
+        || devices.len() < visible_count
+    {
+        return false;
+    }
+    cached_rows
+        .iter()
+        .zip(devices.iter().take(visible_count))
+        .all(|(row, dev)| {
+            row.id == dev.id && row.display_name == dev.display_name && row.profiles == dev.profiles
+        })
 }
 
 struct TrayState {
@@ -417,6 +473,10 @@ unsafe fn popup_clear_controls(state: &TrayState) -> bool {
     let controls = match state.popup.try_borrow_mut() {
         Ok(mut popup) => {
             popup.combos.clear();
+            popup.status_hwnd = HWND(std::ptr::null_mut());
+            popup.pause_btn_hwnd = HWND(std::ptr::null_mut());
+            popup.has_more = false;
+            popup.visible_device_count = 0;
             std::mem::take(&mut popup.controls)
         }
         Err(_) => return false,
@@ -429,19 +489,7 @@ unsafe fn popup_clear_controls(state: &TrayState) -> bool {
     true
 }
 
-unsafe fn popup_rebuild(state: &TrayState) -> bool {
-    let Some(popup_hwnd) = popup_hwnd(state) else {
-        return false;
-    };
-    let snapshot = (state.snapshot_fn)();
-    if !popup_clear_controls(state) {
-        return false;
-    }
-    let (hinst, body_font, header_font) = match state.popup.try_borrow() {
-        Ok(popup) => (popup.hinst, popup.body_font, popup.header_font),
-        Err(_) => return false,
-    };
-
+unsafe fn popup_work_area() -> RECT {
     let mut work = RECT::default();
     let work_ok = SystemParametersInfoW(
         SPI_GETWORKAREA,
@@ -458,6 +506,35 @@ unsafe fn popup_rebuild(state: &TrayState) -> bool {
             bottom: 768,
         };
     }
+    work
+}
+
+unsafe fn popup_avail_list_h() -> i32 {
+    let work = popup_work_area();
+    let max_h = (work.bottom - work.top - POPUP_MARGIN * 2).max(160);
+    let y = 8 + POPUP_HEADER_HEIGHT + 10;
+    let footer_reserve = 6 + 28 + POPUP_PADDING;
+    (max_h - y - footer_reserve).max(POPUP_ROW_HEIGHT)
+}
+
+unsafe fn popup_rebuild(state: &TrayState) -> bool {
+    let snapshot = (state.snapshot_fn)();
+    popup_rebuild_with_snapshot(state, snapshot)
+}
+
+unsafe fn popup_rebuild_with_snapshot(state: &TrayState, snapshot: TraySnapshot) -> bool {
+    let Some(popup_hwnd) = popup_hwnd(state) else {
+        return false;
+    };
+    if !popup_clear_controls(state) {
+        return false;
+    }
+    let (hinst, body_font, header_font) = match state.popup.try_borrow() {
+        Ok(popup) => (popup.hinst, popup.body_font, popup.header_font),
+        Err(_) => return false,
+    };
+
+    let work = popup_work_area();
     let max_w = (work.right - work.left - POPUP_MARGIN * 2).max(220);
     let width = POPUP_WIDTH.min(max_w);
     let max_h = (work.bottom - work.top - POPUP_MARGIN * 2).max(160);
@@ -523,6 +600,7 @@ unsafe fn popup_rebuild(state: &TrayState) -> bool {
     let mut y = header_y + POPUP_HEADER_HEIGHT + 10;
     let footer_reserve = 6 + 28 + pad;
     let avail_list_h = (max_h - y - footer_reserve).max(POPUP_ROW_HEIGHT);
+    let (visible_count, has_more) = popup_visible_plan(snapshot.devices.len(), avail_list_h);
     if snapshot.devices.is_empty() {
         let empty = make_popup_ctrl(
             hinst,
@@ -542,13 +620,6 @@ unsafe fn popup_rebuild(state: &TrayState) -> bool {
         }
         y += 28;
     } else {
-        let max_rows = (avail_list_h / POPUP_ROW_HEIGHT).max(1) as usize;
-        let visible_count = if snapshot.devices.len() > max_rows {
-            let with_more = ((avail_list_h - 22).max(POPUP_ROW_HEIGHT) / POPUP_ROW_HEIGHT) as usize;
-            with_more.clamp(1, snapshot.devices.len())
-        } else {
-            snapshot.devices.len()
-        };
         for (idx, dev) in snapshot.devices.iter().take(visible_count).enumerate() {
             let name = make_popup_ctrl(
                 hinst,
@@ -625,14 +696,18 @@ unsafe fn popup_rebuild(state: &TrayState) -> bool {
                     ctrl_id,
                     hwnd: combo,
                     device_id: dev.id.clone(),
+                    display_name: dev.display_name.clone(),
                     profiles: dev.profiles.clone(),
+                    connected: dev.connected,
+                    connected_hwnd: connected,
+                    active_profile: dev.active_profile.clone(),
                 });
                 controls.push(combo);
             }
             y += POPUP_ROW_HEIGHT;
         }
         let hidden = snapshot.devices.len().saturating_sub(visible_count);
-        if hidden > 0 {
+        if has_more && hidden > 0 {
             let more_text = format!("+{hidden} more in Open Window");
             let more = make_popup_ctrl(
                 hinst,
@@ -688,6 +763,11 @@ unsafe fn popup_rebuild(state: &TrayState) -> bool {
         Ok(mut popup) => {
             popup.controls = controls;
             popup.combos = combos;
+            popup.paused = snapshot.paused;
+            popup.status_hwnd = status;
+            popup.pause_btn_hwnd = pause_btn;
+            popup.has_more = has_more;
+            popup.visible_device_count = visible_count;
             true
         }
         Err(_) => {
@@ -749,9 +829,92 @@ unsafe fn popup_toggle(state: &TrayState) {
 }
 
 unsafe fn popup_refresh_if_visible(state: &TrayState) {
-    if state.popup_visible.load(Ordering::SeqCst) {
-        let _ = popup_rebuild(state);
+    if !state.popup_visible.load(Ordering::SeqCst) {
+        return;
     }
+    let Some(pwnd) = popup_hwnd(state) else {
+        return;
+    };
+    let snapshot = (state.snapshot_fn)();
+    let avail_list_h = popup_avail_list_h();
+    let (visible_count, has_more) = popup_visible_plan(snapshot.devices.len(), avail_list_h);
+
+    let layout_matches = {
+        let Ok(popup) = state.popup.try_borrow() else {
+            return;
+        };
+        let cached: Vec<PopupRowLayout> = popup
+            .combos
+            .iter()
+            .map(|combo| PopupRowLayout {
+                id: combo.device_id.clone(),
+                display_name: combo.display_name.clone(),
+                profiles: combo.profiles.clone(),
+            })
+            .collect();
+        popup_layout_matches(
+            &cached,
+            popup.visible_device_count,
+            popup.has_more,
+            &snapshot.devices,
+            visible_count,
+            has_more,
+        )
+    };
+
+    if layout_matches {
+        let Ok(mut popup) = state.popup.try_borrow_mut() else {
+            return;
+        };
+        if snapshot.paused != popup.paused {
+            let status_text = if snapshot.paused {
+                w!("PAUSED")
+            } else {
+                w!("Active")
+            };
+            let _ = SetWindowTextW(popup.status_hwnd, status_text);
+            let pause_text = if snapshot.paused {
+                w!("Resume")
+            } else {
+                w!("Pause")
+            };
+            let _ = SetWindowTextW(popup.pause_btn_hwnd, pause_text);
+            popup.paused = snapshot.paused;
+        }
+        for (row, dev) in popup
+            .combos
+            .iter_mut()
+            .zip(snapshot.devices.iter().take(visible_count))
+        {
+            if dev.connected != row.connected {
+                let connected_text = if dev.connected {
+                    w!("Connected")
+                } else {
+                    w!("Disconnected")
+                };
+                let _ = SetWindowTextW(row.connected_hwnd, connected_text);
+                row.connected = dev.connected;
+            }
+            if dev.active_profile != row.active_profile {
+                if let Some(idx) = row.profiles.iter().position(|p| p == &dev.active_profile) {
+                    let _ =
+                        SendMessageW(row.hwnd, CB_SETCURSEL, Some(WPARAM(idx)), Some(LPARAM(0)));
+                }
+                row.active_profile = dev.active_profile.clone();
+            }
+        }
+        return;
+    }
+
+    let _ = SendMessageW(pwnd, WM_SETREDRAW, Some(WPARAM(0)), Some(LPARAM(0)));
+    let _ = popup_rebuild_with_snapshot(state, snapshot);
+    let _ = SendMessageW(pwnd, WM_SETREDRAW, Some(WPARAM(1)), Some(LPARAM(0)));
+    let _ = RedrawWindow(
+        Some(pwnd),
+        None,
+        None,
+        RDW_ERASE | RDW_FRAME | RDW_INVALIDATE | RDW_ALLCHILDREN,
+    );
 }
 
 unsafe fn is_popup_related_window(popup: HWND, other: HWND) -> bool {
@@ -894,12 +1057,12 @@ unsafe fn show_context_menu(hwnd: HWND, state: &TrayState) {
 
     for dev in &snapshot.devices {
         if let Ok(sub) = CreatePopupMenu() {
-            if dev.profiles.is_empty() {
-                let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, w!("(No profiles)"));
+            if dev.menu_profiles.is_empty() {
+                let _ = AppendMenuW(sub, MF_STRING | MF_GRAYED, 0, w!("(All profiles hidden)"));
             } else {
                 let first_id = next_id as u32;
                 let mut active_id: Option<u32> = None;
-                for profile in &dev.profiles {
+                for profile in &dev.menu_profiles {
                     let id = next_id;
                     next_id += 1;
                     let label = wide(profile);
@@ -1161,6 +1324,11 @@ fn tray_thread(
                 header_font,
                 controls: Vec::new(),
                 combos: Vec::new(),
+                paused: false,
+                status_hwnd: HWND(std::ptr::null_mut()),
+                pause_btn_hwnd: HWND(std::ptr::null_mut()),
+                has_more: false,
+                visible_device_count: 0,
                 last_activation_hide: None,
             }),
         });
@@ -1215,5 +1383,92 @@ fn tray_thread(
             let _ = DeleteObject(HGDIOBJ(header_font.0));
         }
         drop(Box::from_raw(state_ptr));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn device(id: &str, name: &str, profiles: &[&str]) -> TrayDeviceItem {
+        TrayDeviceItem {
+            id: id.to_string(),
+            display_name: name.to_string(),
+            active_profile: profiles.first().copied().unwrap_or("Default").to_string(),
+            profiles: profiles.iter().map(|p| p.to_string()).collect(),
+            menu_profiles: profiles.iter().map(|p| p.to_string()).collect(),
+            connected: false,
+        }
+    }
+
+    fn row(dev: &TrayDeviceItem) -> PopupRowLayout {
+        PopupRowLayout {
+            id: dev.id.clone(),
+            display_name: dev.display_name.clone(),
+            profiles: dev.profiles.clone(),
+        }
+    }
+
+    #[test]
+    fn layout_matches_identical_visible_slice() {
+        let d1 = device("d1", "Keyboard", &["Default", "Gaming"]);
+        let mut d2 = device("d2", "Mouse", &["Default", "Gaming"]);
+        d2.connected = true;
+        d2.active_profile = "Gaming".into();
+        let devices = vec![d1.clone(), d2.clone(), device("d3", "Extra", &["Default"])];
+        let rows = vec![row(&d1), row(&d2)];
+        assert!(popup_layout_matches(&rows, 2, true, &devices, 2, true));
+    }
+
+    #[test]
+    fn layout_differs_on_row_fields_and_hidden_count() {
+        let d1 = device("d1", "Keyboard", &["Default", "Gaming"]);
+        let d2 = device("d2", "Mouse", &["Default"]);
+        let devices = vec![d1.clone(), d2.clone()];
+        let rows = vec![row(&d1), row(&d2)];
+        assert!(!popup_layout_matches(&rows, 2, false, &devices, 2, true));
+        assert!(!popup_layout_matches(&rows, 1, false, &devices, 2, false));
+        assert!(!popup_layout_matches(&rows, 2, true, &devices, 2, false));
+
+        let mut renamed = rows.clone();
+        renamed[0].display_name = "Other".into();
+        assert!(!popup_layout_matches(
+            &renamed, 2, false, &devices, 2, false
+        ));
+
+        let mut reordered = rows.clone();
+        reordered.swap(0, 1);
+        assert!(!popup_layout_matches(
+            &reordered, 2, false, &devices, 2, false
+        ));
+
+        let mut profiles_changed = rows.clone();
+        profiles_changed[0].profiles = vec!["Default".into()];
+        assert!(!popup_layout_matches(
+            &profiles_changed,
+            2,
+            false,
+            &devices,
+            2,
+            false
+        ));
+
+        assert!(!popup_layout_matches(
+            &rows,
+            2,
+            false,
+            &devices[..1],
+            2,
+            false
+        ));
+    }
+
+    #[test]
+    fn visible_plan_reserves_row_for_more_indicator() {
+        assert_eq!(popup_visible_plan(0, 500), (0, false));
+        assert_eq!(popup_visible_plan(3, 500), (3, false));
+        assert_eq!(popup_visible_plan(3, POPUP_ROW_HEIGHT * 3), (3, false));
+        assert_eq!(popup_visible_plan(4, POPUP_ROW_HEIGHT * 3), (2, true));
+        assert_eq!(popup_visible_plan(10, POPUP_ROW_HEIGHT * 3), (2, true));
     }
 }
