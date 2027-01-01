@@ -2617,6 +2617,7 @@ mod app {
                             hid_aliases: Vec::new(),
                             active_profile: "Default".into(),
                             profile_order: vec!["Default".into()],
+                            hidden_profiles: Vec::new(),
                             buttons: Vec::new(),
                             profiles,
                         },
