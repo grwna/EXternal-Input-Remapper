@@ -5,6 +5,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
 ### Added
 
 - **Hide** / **Unhide** toggle in the Profiles pane, marking hidden profiles with a hidden-eye icon. Hidden profiles are skipped by `NextProfile` / `PrevProfile` quick-swap cycling and omitted from the tray menu and tray quick popup (an active hidden profile stays in the popup dropdown until you switch away), but remain accessible in the main window and via `DirectProfile` bindings. Stored per device as `hidden_profiles` in `config.toml`.
