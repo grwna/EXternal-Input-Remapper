@@ -105,16 +105,16 @@ mod app {
         BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS,
         CBN_SELCHANGE, CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
         CB_GETEDITSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW,
-        CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL,
-        IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
-        LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT,
-        LB_SETCURSEL, LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-        MB_YESNO, MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
-        SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR,
-        WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO,
-        WM_KEYDOWN, WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SIZE,
-        WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-        WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG,
+        ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT,
+        LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT,
+        LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION,
+        MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER,
+        SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE,
+        WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM,
+        WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY,
+        WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD,
+        WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
@@ -172,12 +172,13 @@ mod app {
     const ID_EDIT_SHELL_ARGS: u16 = 315;
     const ID_EDIT_SHELL_DIR: u16 = 316;
     const ID_CHK_SHELL_HIDE: u16 = 317;
-    const ID_BTN_SAVE_BTN: u16 = 318;
     const ID_EDIT_ACTION_LABEL: u16 = 319;
 
     const ID_BTN_SETTINGS: u16 = 401;
     const ID_BTN_APPLY: u16 = 402;
     const ID_BTN_CLOSE: u16 = 403;
+    const ID_BTN_REVERT: u16 = 404;
+    const ID_BTN_SAVE_HELP: u16 = 405;
 
     const VK_LWIN: u16 = 0x5B;
     const VK_RWIN: u16 = 0x5C;
@@ -214,6 +215,7 @@ mod app {
         pub config: Arc<RwLock<AppConfig>>,
         pub config_path: PathBuf,
         pub config_saver: ConfigSaverTrigger,
+        pub has_unsaved_changes: Arc<AtomicBool>,
         pub config_load_error: Option<String>,
         pub paused: Arc<AtomicBool>,
         pub ui_bypass_lr_mouse: Arc<AtomicBool>,
@@ -221,6 +223,7 @@ mod app {
         pub ui_visible: Arc<AtomicBool>,
         pub learn_target: Arc<RwLock<Option<LearnTarget>>>,
         pub on_config_applied: Arc<dyn Fn() + Send + Sync>,
+        pub on_revert_config: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
         pub on_config_cleared: Arc<dyn Fn() + Send + Sync>,
         pub on_detect_changed: Arc<dyn Fn(bool) + Send + Sync>,
         pub on_toggle_pause: Arc<dyn Fn() + Send + Sync>,
@@ -430,11 +433,12 @@ mod app {
         chk_shell_hide: HWND,
 
         lbl_hint: HWND,
-        btn_save_btn: HWND,
 
         lbl_status: HWND,
         btn_settings: HWND,
+        btn_revert: HWND,
         btn_apply: HWND,
+        btn_save_help: HWND,
         btn_close: HWND,
     }
 
@@ -642,6 +646,23 @@ mod app {
             unsafe {
                 let _ = SetWindowTextW(self.ctrls.lbl_hint, PCWSTR(w.as_ptr()));
             }
+        }
+
+        fn sync_unsaved_ui(&self) {
+            let dirty = self.bridge.has_unsaved_changes.load(Ordering::SeqCst);
+            let label = if dirty { w!("Apply*") } else { w!("Apply") };
+            unsafe {
+                let _ = SetWindowTextW(self.ctrls.btn_apply, label);
+                let _ = EnableWindow(self.ctrls.btn_revert, dirty);
+            }
+        }
+
+        fn mark_unsaved(&mut self, hint: &str) {
+            self.bridge
+                .has_unsaved_changes
+                .store(true, Ordering::SeqCst);
+            self.sync_unsaved_ui();
+            self.set_hint(hint);
         }
 
         fn update_status(&self) {
@@ -1403,6 +1424,7 @@ mod app {
         }
 
         fn select_vk(&mut self, vk: u16) {
+            let _pop = PopulatingGuard::enter(&self.populating);
             if vk == 0 {
                 return;
             }
@@ -1631,22 +1653,28 @@ mod app {
             mv(self.ctrls.edit_shell_dir, rx, dy + 120, right_w, 24);
             mv(self.ctrls.chk_shell_hide, rx, dy + 152, right_w, 22);
 
-            let save_y = body_y + body_h - 30;
-            mv(self.ctrls.lbl_hint, rx, save_y - 44, right_w, 38);
-            mv(self.ctrls.btn_save_btn, rx, save_y, right_w, 28);
+            mv(self.ctrls.lbl_hint, rx, body_y + body_h - 42, right_w, 38);
 
             // Bottom bar
             let by_bar = ch - bot_h + 4;
+            let right_edge = cw - pad;
+            let x_close = right_edge - 76;
+            let x_help = x_close - 6 - 26;
+            let x_apply = x_help - 6 - 76;
+            let x_revert = x_apply - 6 - 108;
+            let x_settings = x_revert - 6 - 82;
             mv(
                 self.ctrls.lbl_status,
                 pad,
                 by_bar + 5,
-                (cw - 300).max(120),
+                (x_settings - pad * 2).max(120),
                 22,
             );
-            mv(self.ctrls.btn_settings, cw - 266, by_bar, 82, 28);
-            mv(self.ctrls.btn_apply, cw - 178, by_bar, 82, 28);
-            mv(self.ctrls.btn_close, cw - 90, by_bar, 82, 28);
+            mv(self.ctrls.btn_settings, x_settings, by_bar, 82, 28);
+            mv(self.ctrls.btn_revert, x_revert, by_bar, 108, 28);
+            mv(self.ctrls.btn_apply, x_apply, by_bar, 76, 28);
+            mv(self.ctrls.btn_save_help, x_help, by_bar, 26, 28);
+            mv(self.ctrls.btn_close, x_close, by_bar, 76, 28);
 
             unsafe {
                 let _ = RedrawWindow(
@@ -1658,7 +1686,10 @@ mod app {
             }
         }
 
-        fn save_current_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        fn commit_current_button_to_memory(
+            &mut self,
+            refresh_list_and_canvas: bool,
+        ) -> Option<Arc<dyn Fn() + Send + Sync>> {
             let (Some(dev_id), Some(btn_id)) =
                 (self.selected_device.clone(), self.selected_button.clone())
             else {
@@ -1786,16 +1817,21 @@ mod app {
                     dev.profiles.entry(prof).or_default().insert(btn_id, action);
                 }
             }
-            self.bridge.config_saver.request_save();
-            let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.refresh_device_view();
-            self.set_hint("Saved button action.");
-            Some(cb)
+            self.mark_unsaved("Updated (unsaved - click Apply to save).");
+            if refresh_list_and_canvas {
+                self.refresh_binding_list_rows();
+                self.sync_canvas_selection();
+            }
+            Some(Arc::clone(&self.bridge.on_config_applied))
         }
 
         fn apply_config(&self) {
+            self.bridge
+                .has_unsaved_changes
+                .store(false, Ordering::SeqCst);
             self.bridge.config_saver.request_save();
-            self.set_hint("Configuration applied and saved.");
+            self.sync_unsaved_ui();
+            self.set_hint("Changes saved to config.toml.");
         }
 
         fn delete_selected_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
@@ -1814,10 +1850,9 @@ mod app {
                 }
             }
             self.selected_button = None;
-            self.bridge.config_saver.request_save();
+            self.mark_unsaved("Removed button (unsaved - click Apply to save).");
             let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
-            self.set_hint("Removed button.");
             Some(cb)
         }
 
@@ -1842,13 +1877,12 @@ mod app {
             }
             self.remove_bindings_count += 1;
             let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.bridge.config_saver.request_save();
-            self.refresh_device_view();
-            self.deselect_binding_list();
-            self.set_hint(&format!(
-                "Removed binding ({} removed).",
+            self.mark_unsaved(&format!(
+                "Removed binding ({} removed, unsaved - click Apply to save).",
                 self.remove_bindings_count
             ));
+            self.refresh_device_view();
+            self.deselect_binding_list();
             Some(cb)
         }
 
@@ -1880,14 +1914,13 @@ mod app {
             };
             self.remove_bindings_count += removed;
             let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.bridge.config_saver.request_save();
-            self.refresh_device_view();
-            self.deselect_binding_list();
-            self.set_hint(&format!(
-                "Removed {} ({} removed).",
+            self.mark_unsaved(&format!(
+                "Removed {} ({} removed, unsaved - click Apply to save).",
                 format_trigger_short(&trigger),
                 self.remove_bindings_count
             ));
+            self.refresh_device_view();
+            self.deselect_binding_list();
             Some(cb)
         }
 
@@ -1926,14 +1959,13 @@ mod app {
                 Err(new_id) => {
                     self.add_bindings_count += 1;
                     self.selected_button = Some(new_id);
-                    self.bridge.config_saver.request_save();
-                    let cb = Arc::clone(&self.bridge.on_config_applied);
-                    self.refresh_device_view();
-                    self.set_hint(&format!(
-                        "Added {} ({} added). Press more or click Finish Adding.",
+                    self.mark_unsaved(&format!(
+                        "Added {} ({} added, unsaved). Press more or click Finish Adding.",
                         format_trigger_short(&trigger),
                         self.add_bindings_count
                     ));
+                    let cb = Arc::clone(&self.bridge.on_config_applied);
+                    self.refresh_device_view();
                     Some(cb)
                 }
             }
@@ -1964,7 +1996,7 @@ mod app {
                                 }
                             }
                         }
-                        self.bridge.config_saver.request_save();
+                        self.mark_unsaved("Layout updated (unsaved - click Apply to save).");
                         return Some(Arc::clone(&self.bridge.on_config_applied));
                     }
                     None
@@ -1997,10 +2029,11 @@ mod app {
                     };
                     if let Some(id) = new_id {
                         self.selected_button = Some(id);
-                        self.bridge.config_saver.request_save();
+                        self.mark_unsaved(
+                            "Created button (unsaved - click Apply to save). Click Learn to bind.",
+                        );
                         let cb = Arc::clone(&self.bridge.on_config_applied);
                         self.refresh_device_view();
-                        self.set_hint("Created button. Click Learn to bind a physical input.");
                         return Some(cb);
                     }
                     None
@@ -2009,18 +2042,22 @@ mod app {
             }
         }
 
-        fn handle_record_key_down(&mut self, vk: u16, lparam: isize) -> bool {
+        fn handle_record_key_down(
+            &mut self,
+            vk: u16,
+            lparam: isize,
+        ) -> (bool, Option<Arc<dyn Fn() + Send + Sync>>) {
             if !self.record_active {
-                return false;
+                return (false, None);
             }
             if vk == VK_ESCAPE.0 {
                 self.stop_modes();
                 self.set_hint("Recording cancelled.");
-                return true;
+                return (true, None);
             }
             if let Some(mod_vk) = resolve_modifier_vk(vk, lparam) {
                 self.record_pending_mod = Some(mod_vk);
-                return true;
+                return (true, None);
             }
             self.record_pending_mod = None;
             let down = |k: u16| unsafe { (GetKeyState(k as i32) as u16 & 0x8000) != 0 };
@@ -2052,16 +2089,21 @@ mod app {
             }
             self.stop_modes();
             self.update_editor_visibility();
+            let cb = self.commit_current_button_to_memory(true);
             self.set_hint(&format!(
-                "Recorded {}. Click Save Button to keep.",
+                "Recorded {} (unsaved - click Apply to save).",
                 vk_name(vk)
             ));
-            true
+            (true, cb)
         }
 
-        fn handle_record_key_up(&mut self, vk: u16, lparam: isize) -> bool {
+        fn handle_record_key_up(
+            &mut self,
+            vk: u16,
+            lparam: isize,
+        ) -> (bool, Option<Arc<dyn Fn() + Send + Sync>>) {
             if !self.record_active {
-                return false;
+                return (false, None);
             }
             if let (Some(pending), Some(released)) =
                 (self.record_pending_mod, resolve_modifier_vk(vk, lparam))
@@ -2091,14 +2133,15 @@ mod app {
                     }
                     self.stop_modes();
                     self.update_editor_visibility();
+                    let cb = self.commit_current_button_to_memory(true);
                     self.set_hint(&format!(
-                        "Recorded {}. Click Save Button to keep.",
+                        "Recorded {} (unsaved - click Apply to save).",
                         vk_name(pending)
                     ));
-                    return true;
+                    return (true, cb);
                 }
             }
-            false
+            (false, None)
         }
 
         fn build_learn_target(&self) -> Option<LearnTarget> {
@@ -2126,10 +2169,12 @@ mod app {
                     }
                 }
             }
-            self.bridge.config_saver.request_save();
+            self.mark_unsaved(&format!(
+                "Bound to {} (unsaved - click Apply to save).",
+                format_trigger_short(&trigger)
+            ));
             let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
-            self.set_hint(&format!("Bound to {}.", format_trigger_short(&trigger)));
             cb
         }
 
@@ -2166,6 +2211,7 @@ mod app {
                     UiEvent::Refresh => {
                         st.update_status();
                         st.refresh_all();
+                        st.sync_unsaved_ui();
                     }
                     u @ (UiEvent::UpdateAvailable { .. }
                     | UiEvent::UpdateUpToDate { .. }
@@ -2639,6 +2685,7 @@ mod app {
             config: Arc::clone(&b.config),
             config_path: b.config_path.clone(),
             config_saver: b.config_saver.clone(),
+            has_unsaved_changes: Arc::clone(&b.has_unsaved_changes),
             config_load_error: b.config_load_error.clone(),
             paused: Arc::clone(&b.paused),
             ui_bypass_lr_mouse: Arc::clone(&b.ui_bypass_lr_mouse),
@@ -2646,6 +2693,7 @@ mod app {
             ui_visible: Arc::clone(&b.ui_visible),
             learn_target: Arc::clone(&b.learn_target),
             on_config_applied: Arc::clone(&b.on_config_applied),
+            on_revert_config: Arc::clone(&b.on_revert_config),
             on_config_cleared: Arc::clone(&b.on_config_cleared),
             on_detect_changed: Arc::clone(&b.on_detect_changed),
             on_toggle_pause: Arc::clone(&b.on_toggle_pause),
@@ -2758,9 +2806,8 @@ mod app {
             st.held_triggers.clear();
             st.ctrls.canvas.clear_held();
             st.select_device_default_view(&chosen_id);
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Device added (unsaved - click Apply to save).");
             st.refresh_all();
-            st.set_hint("Device ready.");
             applied
         };
         (apply_cb)();
@@ -2804,7 +2851,7 @@ mod app {
                         dev.display_name = name;
                     }
                 }
-                st.bridge.config_saver.request_save();
+                st.mark_unsaved("Device renamed (unsaved - click Apply to save).");
                 let cb = Arc::clone(&st.bridge.on_config_applied);
                 st.refresh_all();
                 Some(cb)
@@ -2846,10 +2893,9 @@ mod app {
                     }
                     st.loaded_image_key = None;
                     st.show_image_view = true;
-                    st.bridge.config_saver.request_save();
+                    st.mark_unsaved("Loaded device image (unsaved - click Apply to save).");
                     let cb = Arc::clone(&st.bridge.on_config_applied);
                     st.refresh_device_view();
-                    st.set_hint("Loaded device image.");
                     cb
                 };
                 (apply_cb)();
@@ -2906,7 +2952,7 @@ mod app {
                     }
                 }
             }
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Profile added (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -2964,7 +3010,7 @@ mod app {
                     }
                 }
             }
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Profile copied (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -3019,7 +3065,7 @@ mod app {
             if !renamed {
                 return;
             }
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Profile renamed (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -3043,6 +3089,7 @@ mod app {
             let mut st = state.borrow_mut();
             st.set_dialog_open(false);
             if out.cleared {
+                st.bridge.has_unsaved_changes.store(false, Ordering::SeqCst);
                 st.selected_device = None;
                 st.selected_button = None;
                 st.loaded_image_key = None;
@@ -3052,6 +3099,7 @@ mod app {
                 st.ctrls.canvas.clear_held();
                 st.ctrls.canvas.set_image(None);
                 st.refresh_all();
+                st.sync_unsaved_ui();
                 st.set_hint("All data cleared.");
             } else if out.saved {
                 st.set_hint("Settings saved.");
@@ -3168,16 +3216,53 @@ mod app {
                         .encode_utf16()
                         .collect();
                 if let Some(p) = open_file_dialog_modal(state, &filter, "Select Command") {
-                    let st = state.borrow();
-                    let pw = wide(&p.display().to_string());
-                    unsafe {
-                        let _ = SetWindowTextW(st.ctrls.edit_shell_cmd, PCWSTR(pw.as_ptr()));
+                    let apply_cb = {
+                        let mut st = state.borrow_mut();
+                        let pop = PopulatingGuard::enter(&st.populating);
+                        let pw = wide(&p.display().to_string());
+                        unsafe {
+                            let _ = SetWindowTextW(st.ctrls.edit_shell_cmd, PCWSTR(pw.as_ptr()));
+                        }
+                        drop(pop);
+                        if st.selected_button.is_some() {
+                            st.commit_current_button_to_memory(true)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
                     }
                 }
                 return;
             }
             (ID_BTN_SETTINGS, c) if c == BN_CLICKED as u16 => {
                 on_settings_dispatch(state);
+                return;
+            }
+            (ID_BTN_REVERT, c) if c == BN_CLICKED as u16 => {
+                let revert_cb = Arc::clone(&state.borrow().bridge.on_revert_config);
+                let result = (revert_cb)();
+                let mut st = state.borrow_mut();
+                match result {
+                    Ok(()) => {
+                        st.refresh_all();
+                        st.sync_unsaved_ui();
+                        st.set_hint("Reverted to last saved config.");
+                    }
+                    Err(e) => {
+                        st.set_hint(&format!("Revert failed: {e}"));
+                    }
+                }
+                return;
+            }
+            (ID_BTN_SAVE_HELP, c) if c == BN_CLICKED as u16 => {
+                show_notice_box(
+                    state,
+                    w!("Saving & Reverting Changes"),
+                    "Changes in this window take effect immediately in memory so you can test bindings right away.\n\nClick Apply to save your changes permanently to config.toml.\n\nClick Revert Changes (or exit EXIR from the tray without clicking Apply) to discard unsaved changes.\n\nClosing this window hides EXIR to the system tray while keeping your live edits active.",
+                    MB_OK | MB_ICONINFORMATION,
+                );
                 return;
             }
             (ID_BTN_APPLY, c) if c == BN_CLICKED as u16 => {
@@ -3327,16 +3412,50 @@ mod app {
                                 dev.active_profile = name;
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Profile switched (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
                 }
                 (ID_COMBO_ACTION, c) if c == CBN_SELCHANGE as u16 => {
                     st.update_editor_visibility();
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_EDIT_ACTION_LABEL, c) if c == EN_CHANGE as u16 => {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
                 }
                 (ID_COMBO_PS_MODE, c) if c == CBN_SELCHANGE as u16 => {
                     st.update_editor_visibility();
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_COMBO_PS_PROFILE, c) if c == CBN_SELCHANGE as u16 => {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_CHK_CTRL, c)
+                | (ID_CHK_SHIFT, c)
+                | (ID_CHK_ALT, c)
+                | (ID_CHK_WIN, c)
+                | (ID_CHK_SHELL_HIDE, c)
+                    if c == BN_CLICKED as u16 =>
+                {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_EDIT_SHELL_CMD, c) | (ID_EDIT_SHELL_ARGS, c) | (ID_EDIT_SHELL_DIR, c)
+                    if c == EN_CHANGE as u16 =>
+                {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
                 }
                 (ID_COMBO_VK, c) if c == CBN_EDITCHANGE as u16 => {
                     if !st.updating_vk_combo {
@@ -3372,7 +3491,11 @@ mod app {
                             .iter()
                             .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
                         {
+                            let changed = st.selected_vk != *vk;
                             st.selected_vk = *vk;
+                            if changed && st.selected_button.is_some() {
+                                deferred_apply = st.commit_current_button_to_memory(true);
+                            }
                         }
                         if !st.vk_filtered_choices.is_empty() {
                             unsafe {
@@ -3403,12 +3526,16 @@ mod app {
                         if idx >= 0 {
                             if let Some((vk, _)) = st.vk_filtered_choices.get(idx as usize) {
                                 st.selected_vk = *vk;
+                                if st.selected_button.is_some() {
+                                    deferred_apply = st.commit_current_button_to_memory(true);
+                                }
                             }
                         }
                     }
                 }
                 (ID_COMBO_VK, c) if c == CBN_KILLFOCUS as u16 || c == CBN_CLOSEUP as u16 => {
                     if !st.updating_vk_combo {
+                        let prev_vk = st.selected_vk;
                         let mut matched = false;
                         if c == CBN_CLOSEUP as u16 {
                             let idx = unsafe {
@@ -3439,6 +3566,9 @@ mod app {
                         }
                         let vk = st.selected_vk;
                         st.select_vk(vk);
+                        if vk != prev_vk && st.selected_button.is_some() {
+                            deferred_apply = st.commit_current_button_to_memory(true);
+                        }
                     }
                 }
                 (ID_COMBO_PS_DEVICE, c) if c == CBN_SELCHANGE as u16 => {
@@ -3456,6 +3586,9 @@ mod app {
                         .get(idx.max(0) as usize)
                         .and_then(|o| o.clone());
                     st.refresh_ps_profile_list(target.as_deref());
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
                 }
                 (ID_BTN_ZOOM_OUT, c) if c == BN_CLICKED as u16 => {
                     let next = st.ctrls.canvas.zoom() - 0.15;
@@ -3499,7 +3632,9 @@ mod app {
                                 dev.swallow_unmapped = on;
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved(
+                            "Updated Swallow Unmapped (unsaved - click Apply to save).",
+                        );
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
@@ -3525,7 +3660,7 @@ mod app {
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Updated Ignore NumLock (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
@@ -3544,7 +3679,7 @@ mod app {
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Profile removed (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
@@ -3559,15 +3694,14 @@ mod app {
                             None
                         };
                         if let Some(asc) = sorted_asc {
-                            st.bridge.config_saver.request_save();
+                            let msg = if asc {
+                                "Sorted bindings A-Z (unsaved - click Apply to save)."
+                            } else {
+                                "Sorted bindings Z-A (unsaved - click Apply to save)."
+                            };
+                            st.mark_unsaved(msg);
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
-                            let msg = if asc {
-                                "Sorted bindings A-Z."
-                            } else {
-                                "Sorted bindings Z-A."
-                            };
-                            st.set_hint(msg);
                         }
                     }
                 }
@@ -3583,7 +3717,7 @@ mod app {
                             false
                         };
                         if changed {
-                            st.bridge.config_saver.request_save();
+                            st.mark_unsaved("Reordered bindings (unsaved - click Apply to save).");
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
                         }
@@ -3601,7 +3735,7 @@ mod app {
                             false
                         };
                         if changed {
-                            st.bridge.config_saver.request_save();
+                            st.mark_unsaved("Reordered bindings (unsaved - click Apply to save).");
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
                         }
@@ -3622,7 +3756,7 @@ mod app {
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
@@ -3642,7 +3776,7 @@ mod app {
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
@@ -3655,7 +3789,9 @@ mod app {
                                 dev.toggle_profile_hidden(&cur);
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved(
+                            "Updated profile visibility (unsaved - click Apply to save).",
+                        );
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
@@ -3693,9 +3829,6 @@ mod app {
                         st.sync_bypass_flags();
                         st.set_hint("Press target key or chord (Esc cancels)...");
                     }
-                }
-                (ID_BTN_SAVE_BTN, c) if c == BN_CLICKED as u16 => {
-                    deferred_apply = st.save_current_button();
                 }
                 _ => {}
             }
@@ -3859,6 +3992,7 @@ mod app {
                             && code != CBN_EDITCHANGE as u16
                             && code != CBN_KILLFOCUS as u16
                             && code != CBN_CLOSEUP as u16
+                            && code != EN_CHANGE as u16
                             && code != LBN_SELCHANGE as u16)
                     {
                         return LRESULT(0);
@@ -4709,16 +4843,6 @@ mod app {
                 ),
 
                 lbl_hint: make_ctrl(hinst, hwnd, font, "STATIC", "", WINDOW_STYLE(0), none, 0),
-                btn_save_btn: make_ctrl(
-                    hinst,
-                    hwnd,
-                    font,
-                    "BUTTON",
-                    "Save Button",
-                    push,
-                    none,
-                    ID_BTN_SAVE_BTN,
-                ),
 
                 lbl_status: make_ctrl(
                     hinst,
@@ -4735,10 +4859,20 @@ mod app {
                     hwnd,
                     font,
                     "BUTTON",
-                    "Settings",
+                    "Settings...",
                     push,
                     none,
                     ID_BTN_SETTINGS,
+                ),
+                btn_revert: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Revert Changes",
+                    push,
+                    none,
+                    ID_BTN_REVERT,
                 ),
                 btn_apply: make_ctrl(
                     hinst,
@@ -4749,6 +4883,16 @@ mod app {
                     push,
                     none,
                     ID_BTN_APPLY,
+                ),
+                btn_save_help: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "?",
+                    push,
+                    none,
+                    ID_BTN_SAVE_HELP,
                 ),
                 btn_close: make_ctrl(
                     hinst,
@@ -4893,6 +5037,7 @@ mod app {
                 let _pop = PopulatingGuard::enter(&populating);
                 let mut st = state.borrow_mut();
                 st.refresh_all();
+                st.sync_unsaved_ui();
                 st.sync_bypass_flags();
             }
 
@@ -4925,22 +5070,25 @@ mod app {
                 }
                 if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
                     let vk = msg.wParam.0 as u16;
-                    let consumed = {
+                    let (consumed, apply_cb) = {
                         let _pop = PopulatingGuard::enter(&populating);
                         let mut st = state.borrow_mut();
                         if st.record_active {
                             st.handle_record_key_up(vk, msg.lParam.0)
                         } else {
-                            false
+                            (false, None)
                         }
                     };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
+                    }
                     if consumed {
                         continue;
                     }
                 }
                 if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                     let vk = msg.wParam.0 as u16;
-                    let consumed = {
+                    let (consumed, apply_cb) = {
                         let _pop = PopulatingGuard::enter(&populating);
                         let mut st = state.borrow_mut();
                         if st.record_active {
@@ -4948,21 +5096,24 @@ mod app {
                         } else if st.learn_active && vk == VK_ESCAPE.0 {
                             st.stop_modes();
                             st.set_hint("Learn cancelled.");
-                            true
+                            (true, None)
                         } else if st.add_bindings_active && vk == VK_ESCAPE.0 {
                             let count = st.add_bindings_count;
                             st.stop_modes();
                             st.set_hint(&format!("Finished adding ({count} added)."));
-                            true
+                            (true, None)
                         } else if st.remove_bindings_active && vk == VK_ESCAPE.0 {
                             let count = st.remove_bindings_count;
                             st.stop_modes();
                             st.set_hint(&format!("Finished removing ({count} removed)."));
-                            true
+                            (true, None)
                         } else {
-                            false
+                            (false, None)
                         }
                     };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
+                    }
                     if consumed {
                         continue;
                     }
@@ -4980,26 +5131,37 @@ mod app {
                                 || IsChild(st.ctrls.combo_vk, focus).as_bool()
                         };
                         if in_combo_vk {
-                            let _pop = PopulatingGuard::enter(&populating);
-                            let mut st = state.borrow_mut();
-                            let query = get_window_text(st.ctrls.combo_vk);
-                            if let Some((k, _)) = st
-                                .vk_choices
-                                .iter()
-                                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
-                            {
-                                st.selected_vk = *k;
-                            } else if st.vk_filtered_choices.len() == 1 {
-                                st.selected_vk = st.vk_filtered_choices[0].0;
+                            let apply_cb = {
+                                let _pop = PopulatingGuard::enter(&populating);
+                                let mut st = state.borrow_mut();
+                                let prev_vk = st.selected_vk;
+                                let query = get_window_text(st.ctrls.combo_vk);
+                                if let Some((k, _)) = st
+                                    .vk_choices
+                                    .iter()
+                                    .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                                {
+                                    st.selected_vk = *k;
+                                } else if st.vk_filtered_choices.len() == 1 {
+                                    st.selected_vk = st.vk_filtered_choices[0].0;
+                                }
+                                let _ = SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_SHOWDROPDOWN,
+                                    Some(WPARAM(0)),
+                                    Some(LPARAM(0)),
+                                );
+                                let k = st.selected_vk;
+                                st.select_vk(k);
+                                if k != prev_vk && st.selected_button.is_some() {
+                                    st.commit_current_button_to_memory(true)
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(cb) = apply_cb {
+                                (cb)();
                             }
-                            let _ = SendMessageW(
-                                st.ctrls.combo_vk,
-                                CB_SHOWDROPDOWN,
-                                Some(WPARAM(0)),
-                                Some(LPARAM(0)),
-                            );
-                            let k = st.selected_vk;
-                            st.select_vk(k);
                             continue;
                         }
                         let swallow = {
