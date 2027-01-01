@@ -99,29 +99,32 @@ mod app {
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
         GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-        GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, LoadCursorW,
-        MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW, SetCursor,
-        SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, SetWindowTextW, ShowWindow,
-        TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON,
-        CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS, CBN_SELCHANGE, CBS_AUTOHSCROLL, CBS_DROPDOWN,
-        CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_GETEDITSEL, CB_RESETCONTENT, CB_SETCURSEL,
-        CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW, CS_VREDRAW, EN_CHANGE, ES_AUTOHSCROLL,
-        ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE,
-        LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR,
-        LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
-        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE,
-        MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
-        WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN, WM_KEYUP,
-        WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE, WM_SYSCHAR,
-        WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE,
-        WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+        GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, KillTimer,
+        LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+        SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+        ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX,
+        BS_PUSHBUTTON, CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS, CBN_SELCHANGE, CBS_AUTOHSCROLL,
+        CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_GETEDITSEL, CB_RESETCONTENT,
+        CB_SETCURSEL, CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
+        ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES,
+        LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED,
+        LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL,
+        LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
+        MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+        WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE,
+        WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN,
+        WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE,
+        WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+        WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
     const WM_APP_SHOW_UI: u32 = WM_APP + 10;
     const WM_APP_QUIT_UI: u32 = WM_APP + 11;
     const WM_APP_UI_EVENT: u32 = WM_APP + 12;
+
+    const TIMER_VK_SEARCH: usize = 3;
+    const VK_SEARCH_DEBOUNCE_MS: u32 = 120;
 
     const BST_CHECKED: usize = 1;
     const BST_UNCHECKED: usize = 0;
@@ -1208,6 +1211,7 @@ mod app {
         }
 
         fn load_editor_from_selected(&mut self) {
+            self.cancel_vk_search_timer();
             let _pop = PopulatingGuard::enter(&self.populating);
             let entry = self
                 .selected_device
@@ -1442,7 +1446,69 @@ mod app {
             }
         }
 
+        fn cancel_vk_search_timer(&self) {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_VK_SEARCH);
+            }
+        }
+
+        fn apply_vk_search_filter(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let query = get_window_text(self.ctrls.combo_vk);
+            let sel = unsafe {
+                SendMessageW(
+                    self.ctrls.combo_vk,
+                    CB_GETEDITSEL,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                )
+                .0
+            };
+            let sel_start = (sel & 0xFFFF) as usize;
+            let sel_end = ((sel >> 16) & 0xFFFF) as usize;
+            let filtered = filter_vk_choices(&self.vk_choices, &query);
+            let show_dropdown = if filtered.is_empty() { 0 } else { 1 };
+            self.updating_vk_combo = true;
+            {
+                let _pop = PopulatingGuard::enter(&self.populating);
+                self.set_vk_combo_items(&filtered);
+                let qw = wide(&query);
+                unsafe {
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SHOWDROPDOWN,
+                        Some(WPARAM(show_dropdown)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SetWindowTextW(self.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SETEDITSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
+                    );
+                    if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                        let _ = SetCursor(Some(cur));
+                    }
+                }
+            }
+            self.updating_vk_combo = false;
+            self.vk_filtered_choices = filtered;
+            if let Some((vk, _)) = self
+                .vk_filtered_choices
+                .iter()
+                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+            {
+                let changed = self.selected_vk != *vk;
+                self.selected_vk = *vk;
+                if changed && self.selected_button.is_some() {
+                    return self.commit_current_button_to_memory(true);
+                }
+            }
+            None
+        }
+
         fn select_vk(&mut self, vk: u16) {
+            self.cancel_vk_search_timer();
             let _pop = PopulatingGuard::enter(&self.populating);
             if vk == 0 {
                 return;
@@ -3506,62 +3572,20 @@ mod app {
                     }
                 }
                 (ID_COMBO_VK, c) if c == CBN_EDITCHANGE as u16 => {
-                    if !st.updating_vk_combo {
-                        let query = get_window_text(st.ctrls.combo_vk);
-                        let sel = unsafe {
-                            SendMessageW(
-                                st.ctrls.combo_vk,
-                                CB_GETEDITSEL,
-                                Some(WPARAM(0)),
-                                Some(LPARAM(0)),
-                            )
-                            .0
-                        };
-                        let sel_start = (sel & 0xFFFF) as usize;
-                        let sel_end = ((sel >> 16) & 0xFFFF) as usize;
-                        let filtered = filter_vk_choices(&st.vk_choices, &query);
-                        let show_dropdown = if filtered.is_empty() { 0 } else { 1 };
-                        st.updating_vk_combo = true;
-                        {
-                            let _pop = PopulatingGuard::enter(&st.populating);
-                            st.set_vk_combo_items(&filtered);
-                            let qw = wide(&query);
-                            unsafe {
-                                let _ = SendMessageW(
-                                    st.ctrls.combo_vk,
-                                    CB_SHOWDROPDOWN,
-                                    Some(WPARAM(show_dropdown)),
-                                    Some(LPARAM(0)),
-                                );
-                                let _ = SetWindowTextW(st.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
-                                let _ = SendMessageW(
-                                    st.ctrls.combo_vk,
-                                    CB_SETEDITSEL,
-                                    Some(WPARAM(0)),
-                                    Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
-                                );
-                                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
-                                    let _ = SetCursor(Some(cur));
-                                }
-                            }
-                        }
-                        st.updating_vk_combo = false;
-                        st.vk_filtered_choices = filtered;
-                        if let Some((vk, _)) = st
-                            .vk_filtered_choices
-                            .iter()
-                            .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
-                        {
-                            let changed = st.selected_vk != *vk;
-                            st.selected_vk = *vk;
-                            if changed && st.selected_button.is_some() {
-                                deferred_apply = st.commit_current_button_to_memory(true);
-                            }
+                    if !st.updating_vk_combo && !st.populating.get() {
+                        unsafe {
+                            let _ = SetTimer(
+                                Some(st.hwnd),
+                                TIMER_VK_SEARCH,
+                                VK_SEARCH_DEBOUNCE_MS,
+                                None,
+                            );
                         }
                     }
                 }
                 (ID_COMBO_VK, c) if c == CBN_SELCHANGE as u16 => {
                     if !st.updating_vk_combo {
+                        st.cancel_vk_search_timer();
                         let idx = unsafe {
                             SendMessageW(
                                 st.ctrls.combo_vk,
@@ -3583,6 +3607,7 @@ mod app {
                 }
                 (ID_COMBO_VK, c) if c == CBN_KILLFOCUS as u16 || c == CBN_CLOSEUP as u16 => {
                     if !st.updating_vk_combo {
+                        st.cancel_vk_search_timer();
                         let prev_vk = st.selected_vk;
                         let mut matched = false;
                         if c == CBN_CLOSEUP as u16 {
@@ -4059,6 +4084,31 @@ mod app {
                     }
                     handle_command_dispatch(&data.state, id, code);
                     return LRESULT(0);
+                }
+                WM_TIMER => {
+                    if wparam.0 == TIMER_VK_SEARCH {
+                        // Invoke live-edit callback outside RefCell borrow
+                        let apply_cb = {
+                            let mut st = data.state.borrow_mut();
+                            st.cancel_vk_search_timer();
+                            let focus = unsafe { GetFocus() };
+                            let in_combo_vk = focus == st.ctrls.combo_vk
+                                || unsafe { IsChild(st.ctrls.combo_vk, focus) }.as_bool();
+                            if in_combo_vk
+                                && st.selected_button.is_some()
+                                && !st.updating_vk_combo
+                                && !st.populating.get()
+                            {
+                                st.apply_vk_search_filter()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(cb) = apply_cb {
+                            (cb)();
+                        }
+                        return LRESULT(0);
+                    }
                 }
                 WM_MENUCHAR => {
                     return LRESULT((MNC_CLOSE as isize) << 16);
@@ -5237,6 +5287,7 @@ mod app {
                         if in_combo_vk {
                             let _pop = PopulatingGuard::enter(&populating);
                             let mut st = state.borrow_mut();
+                            st.cancel_vk_search_timer();
                             let _ = SendMessageW(
                                 st.ctrls.combo_vk,
                                 CB_SHOWDROPDOWN,
@@ -5259,16 +5310,18 @@ mod app {
                             let apply_cb = {
                                 let _pop = PopulatingGuard::enter(&populating);
                                 let mut st = state.borrow_mut();
+                                st.cancel_vk_search_timer();
                                 let prev_vk = st.selected_vk;
                                 let query = get_window_text(st.ctrls.combo_vk);
+                                let filtered = filter_vk_choices(&st.vk_choices, &query);
                                 if let Some((k, _)) = st
                                     .vk_choices
                                     .iter()
                                     .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
                                 {
                                     st.selected_vk = *k;
-                                } else if st.vk_filtered_choices.len() == 1 {
-                                    st.selected_vk = st.vk_filtered_choices[0].0;
+                                } else if filtered.len() == 1 {
+                                    st.selected_vk = filtered[0].0;
                                 }
                                 let _ = SendMessageW(
                                     st.ctrls.combo_vk,
