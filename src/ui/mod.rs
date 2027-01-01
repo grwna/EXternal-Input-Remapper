@@ -51,7 +51,8 @@ mod app {
     use crate::input::{Action, InputTrigger, MouseTrigger, ProfileSwitchMode};
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
     use crate::ui::canvas_math::{
-        auto_grid_rect, format_action_list_display, format_trigger_short, next_wheel_zoom, vk_name,
+        auto_grid_rect, filter_vk_choices, format_action_list_display, format_trigger_short,
+        next_wheel_zoom, vk_name,
     };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
@@ -76,10 +77,10 @@ mod app {
         CreateFontW, CreateSolidBrush, DeleteObject, DrawFocusRect, DrawTextW, FillRect, GetDC,
         GetDeviceCaps, GetSysColor, GetSysColorBrush, InvalidateRect, PtInRect, RedrawWindow,
         ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, UpdateWindow,
-        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_HIGHLIGHT,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
         COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL,
-        HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE,
+        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE,
+        FW_NORMAL, HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE,
         RDW_INVALIDATE, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -92,26 +93,28 @@ mod app {
         INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        EnableWindow, GetFocus, GetKeyState, VK_ESCAPE, VK_RETURN,
+        EnableWindow, GetFocus, GetKeyState, MapVirtualKeyW, MAPVK_VSC_TO_VK_EX, VK_ESCAPE,
+        VK_RETURN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
-        GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
+        GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect, IsChild,
         IsDialogMessageW, IsWindow, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
-        RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-        SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
-        BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING,
-        CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL,
-        ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE,
-        LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR,
-        LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
-        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE,
-        MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
-        WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MENUCHAR,
-        WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSW,
-        WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
-        WS_VSCROLL,
+        RegisterClassW, SendMessageW, SetCursor, SetForegroundWindow, SetWindowLongPtrW,
+        SetWindowPos, SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK,
+        BN_CLICKED, BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS,
+        CBN_SELCHANGE, CBS_AUTOHSCROLL, CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL,
+        CB_GETEDITSEL, CB_RESETCONTENT, CB_SETCURSEL, CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW,
+        CS_VREDRAW, ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL,
+        IDC_ARROW, IDYES, LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY,
+        LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT,
+        LB_SETCURSEL, LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
+        MB_YESNO, MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE,
+        SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR,
+        WM_CLOSE, WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO,
+        WM_KEYDOWN, WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SIZE,
+        WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+        WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
@@ -142,6 +145,7 @@ mod app {
     const ID_BTN_PROF_REMOVE: u16 = 205;
     const ID_BTN_PROF_UP: u16 = 206;
     const ID_BTN_PROF_DOWN: u16 = 207;
+    const ID_BTN_PROF_HIDE: u16 = 208;
 
     const ID_BTN_ADD_BINDINGS: u16 = 251;
     const ID_BTN_REMOVE_BINDING: u16 = 252;
@@ -169,6 +173,7 @@ mod app {
     const ID_EDIT_SHELL_DIR: u16 = 316;
     const ID_CHK_SHELL_HIDE: u16 = 317;
     const ID_BTN_SAVE_BTN: u16 = 318;
+    const ID_EDIT_ACTION_LABEL: u16 = 319;
 
     const ID_BTN_SETTINGS: u16 = 401;
     const ID_BTN_APPLY: u16 = 402;
@@ -334,7 +339,28 @@ mod app {
         ] {
             v.push((vk, vk_name(vk)));
         }
+        for vk in [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C] {
+            v.push((vk, vk_name(vk)));
+        }
         v
+    }
+
+    fn resolve_modifier_vk(vk: u16, lparam: isize) -> Option<u16> {
+        match vk {
+            0x10 => {
+                let sc = ((lparam >> 16) & 0xFF) as u32;
+                let mapped = unsafe { MapVirtualKeyW(sc, MAPVK_VSC_TO_VK_EX) } as u16;
+                if mapped == 0xA0 || mapped == 0xA1 {
+                    Some(mapped)
+                } else {
+                    Some(0xA0)
+                }
+            }
+            0x11 => Some(if (lparam >> 24) & 1 != 0 { 0xA3 } else { 0xA2 }),
+            0x12 => Some(if (lparam >> 24) & 1 != 0 { 0xA5 } else { 0xA4 }),
+            0x5B | 0x5C | 0xA0..=0xA5 => Some(vk),
+            _ => None,
+        }
     }
 
     struct Controls {
@@ -358,6 +384,7 @@ mod app {
         btn_prof_remove: HWND,
         btn_prof_up: HWND,
         btn_prof_down: HWND,
+        btn_prof_hide: HWND,
 
         btn_add_bindings: HWND,
         btn_remove_binding: HWND,
@@ -375,6 +402,8 @@ mod app {
         btn_learn: HWND,
         lbl_action_type: HWND,
         combo_action: HWND,
+        lbl_action_label: HWND,
+        edit_action_label: HWND,
 
         btn_record: HWND,
         lbl_vk: HWND,
@@ -439,14 +468,19 @@ mod app {
         hinst: HINSTANCE,
         hwnd: HWND,
         font: HFONT,
+        icon_font: HFONT,
         bridge: UiBridge,
         event_rx: mpsc::Receiver<UiEvent>,
         detect_slot: DetectSlot,
         ctrls: Controls,
         vk_choices: Vec<(u16, String)>,
+        vk_filtered_choices: Vec<(u16, String)>,
+        selected_vk: u16,
+        updating_vk_combo: bool,
 
         device_ids: Vec<String>,
         profile_names: Vec<String>,
+        profile_hidden: Vec<bool>,
         binding_ids: Vec<String>,
         binding_triggers: Vec<InputTrigger>,
         binding_labels: Vec<String>,
@@ -468,6 +502,7 @@ mod app {
         detect_active: bool,
         learn_active: bool,
         record_active: bool,
+        record_pending_mod: Option<u16>,
         add_bindings_active: bool,
         add_bindings_count: usize,
         remove_bindings_active: bool,
@@ -661,6 +696,7 @@ mod app {
             }
             if self.record_active {
                 self.record_active = false;
+                self.record_pending_mod = None;
                 unsafe {
                     let _ = SetWindowTextW(self.ctrls.btn_record, w!("Record"));
                 }
@@ -762,7 +798,9 @@ mod app {
                 canon_numpad,
                 is_winusb,
                 profiles,
+                profile_hidden,
                 active_prof,
+                active_hidden,
                 img_rel,
                 buttons,
                 actions,
@@ -778,12 +816,18 @@ mod app {
                                 .get(&d.active_profile)
                                 .cloned()
                                 .unwrap_or_default();
+                            let ord = d.ordered_profiles();
+                            let hid: Vec<bool> =
+                                ord.iter().map(|p| d.is_profile_hidden(p)).collect();
+                            let act_hid = d.is_profile_hidden(&d.active_profile);
                             (
                                 d.swallow_unmapped,
                                 d.canonicalize_numpad,
                                 d.kind == ConfigDeviceKind::WinusbKeyboard,
-                                d.ordered_profiles(),
+                                ord,
+                                hid,
                                 d.active_profile.clone(),
+                                act_hid,
                                 d.image_path.clone(),
                                 d.buttons.clone(),
                                 acts,
@@ -797,7 +841,9 @@ mod app {
                     false,
                     false,
                     Vec::new(),
+                    Vec::new(),
                     String::new(),
+                    false,
                     None,
                     Vec::new(),
                     BTreeMap::new(),
@@ -858,8 +904,16 @@ mod app {
                         Some(LPARAM(0)),
                     );
                 }
+                let hide_label = if active_hidden {
+                    w!("Unhide")
+                } else {
+                    w!("Hide")
+                };
+                let _ = SetWindowTextW(self.ctrls.btn_prof_hide, hide_label);
+                let _ = EnableWindow(self.ctrls.btn_prof_hide, self.selected_device.is_some());
             }
             self.profile_names = profiles;
+            self.profile_hidden = profile_hidden;
 
             if let (Some(dev_id), Some(rel)) = (&self.selected_device, img_rel) {
                 let key = (dev_id.clone(), rel.clone());
@@ -1181,18 +1235,16 @@ mod app {
                     let _ = SetWindowTextW(self.ctrls.edit_shell_cmd, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_args, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_dir, w!(""));
+                    let lbl_w = wide(action.label().unwrap_or(""));
+                    let _ = SetWindowTextW(self.ctrls.edit_action_label, PCWSTR(lbl_w.as_ptr()));
                     let _ = SendMessageW(
                         self.ctrls.chk_shell_hide,
                         BM_SETCHECK,
                         Some(WPARAM(BST_CHECKED)),
                         Some(LPARAM(0)),
                     );
-                    let _ = SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_SETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    );
+                    let default_vk = self.vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
+                    self.select_vk(default_vk);
                     let _ = SendMessageW(
                         self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
@@ -1309,18 +1361,15 @@ mod app {
                     );
                 } else {
                     let _ = SetWindowTextW(self.ctrls.edit_trigger, w!("(none)"));
+                    let _ = SetWindowTextW(self.ctrls.edit_action_label, w!(""));
                     let _ = SendMessageW(
                         self.ctrls.combo_action,
                         CB_SETCURSEL,
                         Some(WPARAM(0)),
                         Some(LPARAM(0)),
                     );
-                    let _ = SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_SETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    );
+                    let default_vk = self.vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
+                    self.select_vk(default_vk);
                     let _ = SendMessageW(
                         self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
@@ -1333,16 +1382,16 @@ mod app {
             self.update_editor_visibility();
         }
 
-        fn select_vk(&mut self, vk: u16) {
-            if vk == 0 {
-                return;
-            }
-            let idx = if let Some(pos) = self.vk_choices.iter().position(|(k, _)| *k == vk) {
-                pos
-            } else {
-                let label = vk_name(vk);
-                let lw = wide(&label);
-                unsafe {
+        fn set_vk_combo_items(&self, items: &[(u16, String)]) {
+            unsafe {
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
+                    CB_RESETCONTENT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                );
+                for (_, label) in items {
+                    let lw = wide(label);
                     let _ = SendMessageW(
                         self.ctrls.combo_vk,
                         CB_ADDSTRING,
@@ -1350,9 +1399,25 @@ mod app {
                         Some(LPARAM(lw.as_ptr() as isize)),
                     );
                 }
-                self.vk_choices.push((vk, label));
-                self.vk_choices.len() - 1
-            };
+            }
+        }
+
+        fn select_vk(&mut self, vk: u16) {
+            if vk == 0 {
+                return;
+            }
+            if !self.vk_choices.iter().any(|(k, _)| *k == vk) {
+                self.vk_choices.push((vk, vk_name(vk)));
+            }
+            self.selected_vk = vk;
+            self.vk_filtered_choices = self.vk_choices.clone();
+            let idx = self
+                .vk_filtered_choices
+                .iter()
+                .position(|(k, _)| *k == vk)
+                .unwrap_or(0);
+            self.updating_vk_combo = true;
+            self.set_vk_combo_items(&self.vk_filtered_choices);
             unsafe {
                 let _ = SendMessageW(
                     self.ctrls.combo_vk,
@@ -1361,6 +1426,7 @@ mod app {
                     Some(LPARAM(0)),
                 );
             }
+            self.updating_vk_combo = false;
         }
 
         fn current_action_type_idx(&self) -> isize {
@@ -1397,6 +1463,10 @@ mod app {
             let is_ps = t == 2;
             let is_shell = t == 3;
             let is_direct = is_ps && self.current_ps_mode_idx() == 2;
+            let show_label = self.selected_button.is_some() && t != 0;
+
+            show(self.ctrls.lbl_action_label, show_label);
+            show(self.ctrls.edit_action_label, show_label);
 
             show(self.ctrls.btn_record, is_key);
             show(self.ctrls.lbl_vk, is_key);
@@ -1456,7 +1526,7 @@ mod app {
             // Left pane: profiles
             let lx = pad;
             mv(self.ctrls.lbl_profiles, lx, body_y, left_w, 18);
-            let btns_h = 3 * 28 + 2 * 6;
+            let btns_h = 4 * 28 + 3 * 6;
             let list_h = (body_h - 24 - btns_h - 8).max(80);
             mv(self.ctrls.prof_list, lx, body_y + 22, left_w, list_h);
             let bw = (left_w - 6) / 2;
@@ -1469,6 +1539,8 @@ mod app {
             by += 32;
             mv(self.ctrls.btn_prof_up, lx, by, bw, 26);
             mv(self.ctrls.btn_prof_down, lx + bw + 6, by, bw, 26);
+            by += 32;
+            mv(self.ctrls.btn_prof_hide, lx, by, left_w, 26);
 
             // Center pane toolbar and stacked canvas/list
             let cx = lx + left_w + pad;
@@ -1511,6 +1583,9 @@ mod app {
             mv(self.ctrls.lbl_action_type, rx, ry + 3, 76, 20);
             mv(self.ctrls.combo_action, rx + 80, ry, right_w - 80, 220);
             ry += 34;
+            mv(self.ctrls.lbl_action_label, rx, ry + 3, 76, 20);
+            mv(self.ctrls.edit_action_label, rx + 80, ry, right_w - 80, 24);
+            ry += 30;
 
             // Dynamic section shared origin
             let dy = ry;
@@ -1593,20 +1668,20 @@ mod app {
                 SendMessageW(h, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0 as usize
                     == BST_CHECKED
             };
+            let label_raw = get_window_text(self.ctrls.edit_action_label);
+            let label_trimmed = label_raw.trim();
+            let label = if label_trimmed.is_empty() {
+                None
+            } else {
+                Some(label_trimmed.to_string())
+            };
             let selected_vk = || -> u16 {
-                let idx = unsafe {
-                    SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_GETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    )
-                    .0 as isize
-                };
+                let query = get_window_text(self.ctrls.combo_vk);
                 self.vk_choices
-                    .get(idx.max(0) as usize)
+                    .iter()
+                    .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
                     .map(|(k, _)| *k)
-                    .unwrap_or(0x41)
+                    .unwrap_or(self.selected_vk)
             };
 
             let action = match self.current_action_type_idx() {
@@ -1627,15 +1702,12 @@ mod app {
                     }
                     let key = selected_vk();
                     if modifiers.is_empty() {
-                        Action::SingleKey {
-                            vk: key,
-                            label: None,
-                        }
+                        Action::SingleKey { vk: key, label }
                     } else {
                         Action::ModifierChord {
                             modifiers,
                             key,
-                            label: None,
+                            label,
                         }
                     }
                 }
@@ -1680,7 +1752,7 @@ mod app {
                     Action::ProfileSwitch {
                         mode,
                         target_device,
-                        label: None,
+                        label,
                     }
                 }
                 3 => {
@@ -1702,7 +1774,7 @@ mod app {
                             Some(dir)
                         },
                         hide_window: checked(self.ctrls.chk_shell_hide),
-                        label: None,
+                        label,
                     }
                 }
                 _ => Action::NoChange,
@@ -1937,7 +2009,7 @@ mod app {
             }
         }
 
-        fn handle_record_key(&mut self, vk: u16) -> bool {
+        fn handle_record_key_down(&mut self, vk: u16, lparam: isize) -> bool {
             if !self.record_active {
                 return false;
             }
@@ -1946,10 +2018,11 @@ mod app {
                 self.set_hint("Recording cancelled.");
                 return true;
             }
-            // Ignore bare modifier keys until a non-modifier key is pressed
-            if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
+            if let Some(mod_vk) = resolve_modifier_vk(vk, lparam) {
+                self.record_pending_mod = Some(mod_vk);
                 return true;
             }
+            self.record_pending_mod = None;
             let down = |k: u16| unsafe { (GetKeyState(k as i32) as u16 & 0x8000) != 0 };
             let ctrl = down(VK_CONTROL);
             let shift = down(VK_SHIFT);
@@ -1984,6 +2057,48 @@ mod app {
                 vk_name(vk)
             ));
             true
+        }
+
+        fn handle_record_key_up(&mut self, vk: u16, lparam: isize) -> bool {
+            if !self.record_active {
+                return false;
+            }
+            if let (Some(pending), Some(released)) =
+                (self.record_pending_mod, resolve_modifier_vk(vk, lparam))
+            {
+                if pending == released {
+                    self.select_vk(pending);
+                    unsafe {
+                        let _ = SendMessageW(
+                            self.ctrls.combo_action,
+                            CB_SETCURSEL,
+                            Some(WPARAM(1)),
+                            Some(LPARAM(0)),
+                        );
+                        for h in [
+                            self.ctrls.chk_ctrl,
+                            self.ctrls.chk_shift,
+                            self.ctrls.chk_alt,
+                            self.ctrls.chk_win,
+                        ] {
+                            let _ = SendMessageW(
+                                h,
+                                BM_SETCHECK,
+                                Some(WPARAM(BST_UNCHECKED)),
+                                Some(LPARAM(0)),
+                            );
+                        }
+                    }
+                    self.stop_modes();
+                    self.update_editor_visibility();
+                    self.set_hint(&format!(
+                        "Recorded {}. Click Save Button to keep.",
+                        vk_name(pending)
+                    ));
+                    return true;
+                }
+            }
+            false
         }
 
         fn build_learn_target(&self) -> Option<LearnTarget> {
@@ -3223,6 +3338,109 @@ mod app {
                 (ID_COMBO_PS_MODE, c) if c == CBN_SELCHANGE as u16 => {
                     st.update_editor_visibility();
                 }
+                (ID_COMBO_VK, c) if c == CBN_EDITCHANGE as u16 => {
+                    if !st.updating_vk_combo {
+                        let query = get_window_text(st.ctrls.combo_vk);
+                        let sel = unsafe {
+                            SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_GETEDITSEL,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            )
+                            .0
+                        };
+                        let sel_start = (sel & 0xFFFF) as usize;
+                        let sel_end = ((sel >> 16) & 0xFFFF) as usize;
+                        let filtered = filter_vk_choices(&st.vk_choices, &query);
+                        st.updating_vk_combo = true;
+                        st.set_vk_combo_items(&filtered);
+                        let qw = wide(&query);
+                        unsafe {
+                            let _ = SetWindowTextW(st.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
+                            let _ = SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_SETEDITSEL,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
+                            );
+                        }
+                        st.updating_vk_combo = false;
+                        st.vk_filtered_choices = filtered;
+                        if let Some((vk, _)) = st
+                            .vk_filtered_choices
+                            .iter()
+                            .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                        {
+                            st.selected_vk = *vk;
+                        }
+                        if !st.vk_filtered_choices.is_empty() {
+                            unsafe {
+                                let _ = SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_SHOWDROPDOWN,
+                                    Some(WPARAM(1)),
+                                    Some(LPARAM(0)),
+                                );
+                                if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                                    let _ = SetCursor(Some(cur));
+                                }
+                            }
+                        }
+                    }
+                }
+                (ID_COMBO_VK, c) if c == CBN_SELCHANGE as u16 => {
+                    if !st.updating_vk_combo {
+                        let idx = unsafe {
+                            SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_GETCURSEL,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            )
+                            .0 as isize
+                        };
+                        if idx >= 0 {
+                            if let Some((vk, _)) = st.vk_filtered_choices.get(idx as usize) {
+                                st.selected_vk = *vk;
+                            }
+                        }
+                    }
+                }
+                (ID_COMBO_VK, c) if c == CBN_KILLFOCUS as u16 || c == CBN_CLOSEUP as u16 => {
+                    if !st.updating_vk_combo {
+                        let mut matched = false;
+                        if c == CBN_CLOSEUP as u16 {
+                            let idx = unsafe {
+                                SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_GETCURSEL,
+                                    Some(WPARAM(0)),
+                                    Some(LPARAM(0)),
+                                )
+                                .0 as isize
+                            };
+                            if idx >= 0 {
+                                if let Some((vk, _)) = st.vk_filtered_choices.get(idx as usize) {
+                                    st.selected_vk = *vk;
+                                    matched = true;
+                                }
+                            }
+                        }
+                        if !matched {
+                            let query = get_window_text(st.ctrls.combo_vk);
+                            if let Some((vk, _)) = st
+                                .vk_choices
+                                .iter()
+                                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                            {
+                                st.selected_vk = *vk;
+                            }
+                        }
+                        let vk = st.selected_vk;
+                        st.select_vk(vk);
+                    }
+                }
                 (ID_COMBO_PS_DEVICE, c) if c == CBN_SELCHANGE as u16 => {
                     let idx = unsafe {
                         SendMessageW(
@@ -3319,6 +3537,7 @@ mod app {
                                     let cur = dev.active_profile.clone();
                                     dev.profiles.remove(&cur);
                                     dev.profile_order.retain(|p| p != &cur);
+                                    dev.hidden_profiles.retain(|p| p != &cur);
                                     if let Some(next) = dev.ordered_profiles().first().cloned() {
                                         dev.active_profile = next;
                                     }
@@ -3421,6 +3640,19 @@ mod app {
                                         dev.profile_order = order;
                                     }
                                 }
+                            }
+                        }
+                        st.bridge.config_saver.request_save();
+                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
+                        st.refresh_device_view();
+                    }
+                }
+                (ID_BTN_PROF_HIDE, c) if c == BN_CLICKED as u16 => {
+                    if let Some(dev_id) = st.selected_device.clone() {
+                        if let Ok(mut cfg) = st.bridge.config.write() {
+                            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                                let cur = dev.active_profile.clone();
+                                dev.toggle_profile_hidden(&cur);
                             }
                         }
                         st.bridge.config_saver.request_save();
@@ -3624,6 +3856,9 @@ mod app {
                     if data.populating.get()
                         || (code != BN_CLICKED as u16
                             && code != CBN_SELCHANGE as u16
+                            && code != CBN_EDITCHANGE as u16
+                            && code != CBN_KILLFOCUS as u16
+                            && code != CBN_CLOSEUP as u16
                             && code != LBN_SELCHANGE as u16)
                     {
                         return LRESULT(0);
@@ -3636,6 +3871,73 @@ mod app {
                 }
                 WM_DRAWITEM => {
                     let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                    if dis.CtlID == ID_PROF_LIST as u32 && dis.itemID != u32::MAX {
+                        let Ok(st) = data.state.try_borrow() else {
+                            let _ = InvalidateRect(Some(dis.hwndItem), Some(&dis.rcItem), false);
+                            return LRESULT(1);
+                        };
+                        let idx = dis.itemID as usize;
+                        let selected = (dis.itemState.0 & ODS_SELECTED.0) != 0;
+                        let hidden = st.profile_hidden.get(idx) == Some(&true);
+                        let (bg, fg, icon_fg) = if selected {
+                            (
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHT)),
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+                            )
+                        } else {
+                            (
+                                COLORREF(GetSysColor(COLOR_WINDOW)),
+                                COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
+                                COLORREF(GetSysColor(COLOR_GRAYTEXT)),
+                            )
+                        };
+                        let label = st.profile_names.get(idx).cloned().unwrap_or_default();
+                        let hdc = dis.hDC;
+                        unsafe {
+                            let brush = CreateSolidBrush(bg);
+                            let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+                            let _ = FillRect(hdc, &dis.rcItem, brush);
+                            let _ = SelectObject(hdc, old_brush);
+                            let _ = DeleteObject(HGDIOBJ(brush.0));
+                            let _ = SetBkMode(hdc, TRANSPARENT);
+                            let old_text = SetTextColor(hdc, fg);
+                            let old_font = SelectObject(hdc, HGDIOBJ(st.font.0));
+                            let mut text: Vec<u16> = label.encode_utf16().collect();
+                            let mut rc = dis.rcItem;
+                            rc.left += 4;
+                            rc.right -= if hidden { 22 } else { 4 };
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut text,
+                                &mut rc,
+                                DT_LEFT
+                                    | DT_VCENTER
+                                    | DT_SINGLELINE
+                                    | DT_NOPREFIX
+                                    | DT_END_ELLIPSIS,
+                            );
+                            if hidden {
+                                let _ = SelectObject(hdc, HGDIOBJ(st.icon_font.0));
+                                let _ = SetTextColor(hdc, icon_fg);
+                                let mut icon: Vec<u16> = "\u{ED1A}".encode_utf16().collect();
+                                let mut irc = dis.rcItem;
+                                irc.right -= 4;
+                                let _ = DrawTextW(
+                                    hdc,
+                                    &mut icon,
+                                    &mut irc,
+                                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                                );
+                            }
+                            let _ = SelectObject(hdc, old_font);
+                            let _ = SetTextColor(hdc, old_text);
+                            if (dis.itemState.0 & ODS_FOCUS.0) != 0 {
+                                let _ = DrawFocusRect(hdc, &dis.rcItem);
+                            }
+                        }
+                        return LRESULT(1);
+                    }
                     if dis.CtlID == ID_BINDING_LIST as u32 && dis.itemID != u32::MAX {
                         let Ok(st) = data.state.try_borrow() else {
                             let _ = InvalidateRect(Some(dis.hwndItem), Some(&dis.rcItem), false);
@@ -3852,11 +4154,11 @@ mod app {
             let push = WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP;
             let chk = WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP;
             let combo = WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP;
+            let combo_vk_style =
+                WINDOW_STYLE((CBS_DROPDOWN | CBS_AUTOHSCROLL) as u32) | WS_VSCROLL | WS_TABSTOP;
             let edit = WINDOW_STYLE(ES_AUTOHSCROLL as u32) | WS_TABSTOP;
             let edit_ro = WINDOW_STYLE((ES_AUTOHSCROLL | ES_READONLY) as u32);
-            let lb =
-                WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32) | WS_VSCROLL | WS_TABSTOP;
-            let lb_binding = WINDOW_STYLE(
+            let lb_owner = WINDOW_STYLE(
                 (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
             ) | WS_VSCROLL
                 | WS_TABSTOP;
@@ -3976,7 +4278,16 @@ mod app {
                     none,
                     0,
                 ),
-                prof_list: make_ctrl(hinst, hwnd, font, "LISTBOX", "", lb, brd, ID_PROF_LIST),
+                prof_list: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "LISTBOX",
+                    "",
+                    lb_owner,
+                    brd,
+                    ID_PROF_LIST,
+                ),
                 btn_prof_add: make_ctrl(
                     hinst,
                     hwnd,
@@ -4037,6 +4348,16 @@ mod app {
                     none,
                     ID_BTN_PROF_DOWN,
                 ),
+                btn_prof_hide: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Hide",
+                    push,
+                    none,
+                    ID_BTN_PROF_HIDE,
+                ),
 
                 btn_add_bindings: make_ctrl(
                     hinst,
@@ -4074,7 +4395,7 @@ mod app {
                     font,
                     "LISTBOX",
                     "",
-                    lb_binding,
+                    lb_owner,
                     brd,
                     ID_BINDING_LIST,
                 ),
@@ -4180,6 +4501,26 @@ mod app {
                     none,
                     ID_COMBO_ACTION,
                 ),
+                lbl_action_label: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Label:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_action_label: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "",
+                    edit,
+                    brd,
+                    ID_EDIT_ACTION_LABEL,
+                ),
 
                 btn_record: make_ctrl(
                     hinst,
@@ -4201,7 +4542,16 @@ mod app {
                     none,
                     0,
                 ),
-                combo_vk: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_VK),
+                combo_vk: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo_vk_style,
+                    none,
+                    ID_COMBO_VK,
+                ),
                 chk_ctrl: make_ctrl(hinst, hwnd, font, "BUTTON", "Ctrl", chk, none, ID_CHK_CTRL),
                 chk_shift: make_ctrl(
                     hinst,
@@ -4424,6 +4774,12 @@ mod app {
             };
             let item_h = ((20 * dpi_y) / 96).max(20) as isize;
             let _ = SendMessageW(
+                ctrls.prof_list,
+                LB_SETITEMHEIGHT,
+                Some(WPARAM(0)),
+                Some(LPARAM(item_h)),
+            );
+            let _ = SendMessageW(
                 ctrls.binding_list,
                 LB_SETITEMHEIGHT,
                 Some(WPARAM(0)),
@@ -4478,17 +4834,24 @@ mod app {
             );
 
             let populating = Rc::new(Cell::new(false));
+            let vk_filtered_choices = vk_choices.clone();
+            let selected_vk = vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
             let state = Rc::new(RefCell::new(MainState {
                 hinst,
                 hwnd,
                 font,
+                icon_font,
                 bridge,
                 event_rx,
                 detect_slot: Arc::new(Mutex::new(None)),
                 ctrls,
                 vk_choices,
+                vk_filtered_choices,
+                selected_vk,
+                updating_vk_combo: false,
                 device_ids: Vec::new(),
                 profile_names: Vec::new(),
+                profile_hidden: Vec::new(),
                 binding_ids: Vec::new(),
                 binding_triggers: Vec::new(),
                 binding_labels: Vec::new(),
@@ -4508,6 +4871,7 @@ mod app {
                 detect_active: false,
                 learn_active: false,
                 record_active: false,
+                record_pending_mod: None,
                 add_bindings_active: false,
                 add_bindings_count: 0,
                 remove_bindings_active: false,
@@ -4542,9 +4906,12 @@ mod app {
 
             let is_editable_edit = |h: HWND| {
                 let st = state.borrow();
-                h == st.ctrls.edit_shell_cmd
+                h == st.ctrls.edit_action_label
+                    || h == st.ctrls.edit_shell_cmd
                     || h == st.ctrls.edit_shell_args
                     || h == st.ctrls.edit_shell_dir
+                    || h == st.ctrls.combo_vk
+                    || IsChild(st.ctrls.combo_vk, h).as_bool()
             };
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -4556,13 +4923,28 @@ mod app {
                 {
                     continue;
                 }
+                if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
+                    let vk = msg.wParam.0 as u16;
+                    let consumed = {
+                        let _pop = PopulatingGuard::enter(&populating);
+                        let mut st = state.borrow_mut();
+                        if st.record_active {
+                            st.handle_record_key_up(vk, msg.lParam.0)
+                        } else {
+                            false
+                        }
+                    };
+                    if consumed {
+                        continue;
+                    }
+                }
                 if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
                     let vk = msg.wParam.0 as u16;
                     let consumed = {
                         let _pop = PopulatingGuard::enter(&populating);
                         let mut st = state.borrow_mut();
                         if st.record_active {
-                            st.handle_record_key(vk)
+                            st.handle_record_key_down(vk, msg.lParam.0)
                         } else if st.learn_active && vk == VK_ESCAPE.0 {
                             st.stop_modes();
                             st.set_hint("Learn cancelled.");
@@ -4592,6 +4974,34 @@ mod app {
                     }
                     if vk == VK_RETURN.0 {
                         let focus = GetFocus();
+                        let in_combo_vk = {
+                            let st = state.borrow();
+                            focus == st.ctrls.combo_vk
+                                || IsChild(st.ctrls.combo_vk, focus).as_bool()
+                        };
+                        if in_combo_vk {
+                            let _pop = PopulatingGuard::enter(&populating);
+                            let mut st = state.borrow_mut();
+                            let query = get_window_text(st.ctrls.combo_vk);
+                            if let Some((k, _)) = st
+                                .vk_choices
+                                .iter()
+                                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                            {
+                                st.selected_vk = *k;
+                            } else if st.vk_filtered_choices.len() == 1 {
+                                st.selected_vk = st.vk_filtered_choices[0].0;
+                            }
+                            let _ = SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_SHOWDROPDOWN,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            );
+                            let k = st.selected_vk;
+                            st.select_vk(k);
+                            continue;
+                        }
                         let swallow = {
                             let st = state.borrow();
                             let c = &st.ctrls;
@@ -4599,6 +5009,7 @@ mod app {
                                 || focus == c.binding_list
                                 || focus == c.prof_list
                                 || focus == c.edit_trigger
+                                || focus == c.edit_action_label
                                 || focus == c.edit_shell_cmd
                                 || focus == c.edit_shell_args
                                 || focus == c.edit_shell_dir
