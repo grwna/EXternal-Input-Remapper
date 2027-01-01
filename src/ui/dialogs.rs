@@ -1,6 +1,6 @@
 use crate::config::{
-    app_data_dir, clear_app_data, is_startup_enabled, set_startup_enabled, AppConfig,
-    ConfigDeviceKind,
+    app_data_dir, clear_app_data, is_startup_enabled, load_config, save_config_atomic,
+    set_startup_enabled, AppConfig, ConfigDeviceKind,
 };
 use crate::device::{enumerate_devices, DeviceKind};
 use crate::input::{InputTrigger, MouseTrigger};
@@ -10,6 +10,7 @@ use crate::winusb::enumerate_winusb_devices;
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -624,6 +625,8 @@ pub fn settings_dialog(
 
         let out_cb = std::rc::Rc::clone(&outcome);
         let cfg_arc = Arc::clone(&bridge.config);
+        let config_path = bridge.config_path.clone();
+        let has_unsaved = Arc::clone(&bridge.has_unsaved_changes);
         let saver = bridge.config_saver.clone();
         let on_applied = Arc::clone(&bridge.on_config_applied);
         let on_cleared = Arc::clone(&bridge.on_config_cleared);
@@ -706,12 +709,31 @@ pub fn settings_dialog(
                                 MB_ICONWARNING,
                             );
                         }
-                        if let Ok(mut cfg) = cfg_arc.write() {
+                        let updated_settings = if let Ok(mut cfg) = cfg_arc.write() {
                             cfg.settings.tray_notifications = notify;
                             cfg.settings.emergency_hotkey_vk = vk;
                             cfg.settings.check_updates = updates;
+                            Some(cfg.settings.clone())
+                        } else {
+                            None
+                        };
+                        if has_unsaved.load(Ordering::SeqCst) {
+                            if let Some(settings) = updated_settings {
+                                let mut disk_cfg = load_config(&config_path).unwrap_or_default();
+                                disk_cfg.settings = settings;
+                                if let Err(e) = save_config_atomic(&config_path, &disk_cfg) {
+                                    let msg_w = wide(&format!("Failed to save settings: {e}"));
+                                    let _ = MessageBoxW(
+                                        Some(dlg),
+                                        PCWSTR(msg_w.as_ptr()),
+                                        w!("Save Error"),
+                                        MB_ICONWARNING,
+                                    );
+                                }
+                            }
+                        } else {
+                            saver.request_save();
                         }
-                        saver.request_save();
                         (on_applied)();
                         out_cb.borrow_mut().saved = true;
                         true

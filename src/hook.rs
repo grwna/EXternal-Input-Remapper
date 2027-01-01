@@ -63,6 +63,7 @@ struct Shared {
     live_config: bool,
     app_config: Arc<RwLock<AppConfig>>,
     config_path: PathBuf,
+    has_unsaved_changes: Arc<AtomicBool>,
     has_mouse_config: AtomicBool,
     has_mouse_pause_action: AtomicBool,
     emergency_hotkey_vk: AtomicU16,
@@ -158,6 +159,9 @@ impl Shared {
     }
 
     fn request_config_save(&self) {
+        if self.has_unsaved_changes.load(Ordering::SeqCst) {
+            return;
+        }
         if let Some(tx) = &self.config_saver_tx {
             tx.request_save();
         }
@@ -298,12 +302,13 @@ impl Shared {
         }
     }
 
-    fn reload_config(&self) {
+    fn reload_config(&self) -> Result<(), String> {
         if !self.live_config {
-            return;
+            return Ok(());
         }
         match load_config(&self.config_path) {
             Ok(cfg) => {
+                self.has_unsaved_changes.store(false, Ordering::SeqCst);
                 self.sync_config_flags(&cfg);
                 if let Ok(mut guard) = self.app_config.write() {
                     *guard = cfg;
@@ -315,10 +320,12 @@ impl Shared {
                 self.emit_ui_event_reliable(UiEvent::Refresh);
                 self.log(format!("[config] reloaded {}", self.config_path.display()));
                 self.maybe_notify(APP_NAME, "Config reloaded");
+                Ok(())
             }
             Err(e) => {
                 self.log(format!("[config] reload failed: {e}"));
                 self.maybe_notify(APP_NAME, &format!("Config reload failed: {e}"));
+                Err(e)
             }
         }
     }
@@ -377,6 +384,7 @@ impl Shared {
                         .map(|config_saver| WinUsbMode::LiveConfig {
                             config: Arc::clone(&self.app_config),
                             config_saver,
+                            has_unsaved_changes: Arc::clone(&self.has_unsaved_changes),
                             profile_generation: Arc::clone(&self.profile_generation),
                             learn_target: Arc::clone(&self.learn_target),
                             connected_paths: Arc::clone(&self.connected_winusb_paths),
@@ -444,7 +452,8 @@ impl Shared {
                             id: id.clone(),
                             display_name: d.display_name.clone(),
                             active_profile: d.active_profile.clone(),
-                            profiles: d.ordered_profiles(),
+                            profiles: d.tray_visible_profiles(),
+                            menu_profiles: d.visible_profiles(),
                             connected: false,
                         },
                         kind: d.kind,
@@ -514,7 +523,9 @@ impl Shared {
                     Some(&device_id),
                 );
             }
-            TrayEvent::ReloadConfig => self.reload_config(),
+            TrayEvent::ReloadConfig => {
+                let _ = self.reload_config();
+            }
             TrayEvent::ToggleStartup => {
                 let next = !is_startup_enabled();
                 match set_startup_enabled(next) {
@@ -1483,6 +1494,7 @@ pub fn run(options: Config) -> Result<(), String> {
         live_config,
         app_config,
         config_path,
+        has_unsaved_changes: Arc::new(AtomicBool::new(false)),
         has_mouse_config: AtomicBool::new(has_mouse),
         has_mouse_pause_action: AtomicBool::new(has_pause_action),
         emergency_hotkey_vk: AtomicU16::new(emergency_vk),
@@ -1563,12 +1575,14 @@ pub fn run(options: Config) -> Result<(), String> {
                 config: Arc::clone(&sh.app_config),
                 config_path: sh.config_path.clone(),
                 config_saver,
+                has_unsaved_changes: Arc::clone(&sh.has_unsaved_changes),
                 config_load_error,
                 paused: Arc::clone(&sh.paused),
                 ui_bypass_lr_mouse: Arc::clone(&sh.ui_bypass_lr_mouse),
                 ui_capture_events: Arc::clone(&sh.ui_capture_events),
                 ui_visible: Arc::clone(&sh.ui_visible),
                 learn_target: Arc::clone(&sh.learn_target),
+                on_revert_config: Arc::new(|| shared().reload_config()),
                 on_config_applied: Arc::new(|| {
                     let s = shared();
                     if let Ok(cfg) = s.app_config.read() {
@@ -1577,6 +1591,15 @@ pub fn run(options: Config) -> Result<(), String> {
                     s.bump_profile_generation();
                     release_all_held(s);
                     s.spawn_matching_winusb_readers();
+                    s.update_tray_tooltip();
+                }),
+                on_live_edit: Arc::new(|| {
+                    let s = shared();
+                    if let Ok(cfg) = s.app_config.read() {
+                        s.sync_config_flags(&cfg);
+                    }
+                    s.bump_profile_generation();
+                    release_all_held(s);
                     s.update_tray_tooltip();
                 }),
                 on_config_cleared: Arc::new(|| {

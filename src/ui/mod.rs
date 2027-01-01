@@ -51,7 +51,8 @@ mod app {
     use crate::input::{Action, InputTrigger, MouseTrigger, ProfileSwitchMode};
     use crate::ui::canvas::{create_canvas, register_canvas_class, CanvasControl, CanvasEvent};
     use crate::ui::canvas_math::{
-        auto_grid_rect, format_action_short, format_trigger_short, next_wheel_zoom, vk_name,
+        auto_grid_rect, filter_vk_choices, format_action_list_display, format_trigger_short,
+        next_wheel_zoom, prev_word_delete_range, vk_name,
     };
     use crate::ui::dialogs::{
         detect_device_dialog, get_window_text, post_detect_event, prompt_text_dialog,
@@ -76,10 +77,10 @@ mod app {
         CreateFontW, CreateSolidBrush, DeleteObject, DrawFocusRect, DrawTextW, FillRect, GetDC,
         GetDeviceCaps, GetSysColor, GetSysColorBrush, InvalidateRect, PtInRect, RedrawWindow,
         ReleaseDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, UpdateWindow,
-        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_HIGHLIGHT,
+        CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE, COLOR_GRAYTEXT, COLOR_HIGHLIGHT,
         COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT, DEFAULT_CHARSET, DEFAULT_PITCH,
-        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE, FW_NORMAL,
-        HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE,
+        DT_END_ELLIPSIS, DT_LEFT, DT_NOPREFIX, DT_RIGHT, DT_SINGLELINE, DT_VCENTER, FF_DONTCARE,
+        FW_NORMAL, HDC, HFONT, HGDIOBJ, LOGPIXELSY, OUT_DEFAULT_PRECIS, RDW_ALLCHILDREN, RDW_ERASE,
         RDW_INVALIDATE, TRANSPARENT,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -88,36 +89,42 @@ mod app {
         OPENFILENAMEW,
     };
     use windows::Win32::UI::Controls::{
-        InitCommonControlsEx, DRAWITEMSTRUCT, ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES,
-        INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
+        InitCommonControlsEx, DRAWITEMSTRUCT, EM_GETSEL, EM_REPLACESEL, EM_SETSEL,
+        ICC_STANDARD_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, ODS_FOCUS, ODS_SELECTED,
     };
     use windows::Win32::UI::Input::KeyboardAndMouse::{
-        EnableWindow, GetFocus, GetKeyState, VK_ESCAPE, VK_RETURN,
+        EnableWindow, GetFocus, GetKeyState, MapVirtualKeyW, MAPVK_VSC_TO_VK_EX, VK_BACK,
+        VK_ESCAPE, VK_RETURN,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
         CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClassNameW,
         GetClientRect, GetCursorPos, GetMessageW, GetWindowLongPtrW, GetWindowRect,
-        IsDialogMessageW, IsWindow, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
-        RegisterClassW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos,
-        SetWindowTextW, ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED,
-        BS_AUTOCHECKBOX, BS_PUSHBUTTON, CBN_SELCHANGE, CBS_DROPDOWNLIST, CB_ADDSTRING,
-        CB_GETCURSEL, CB_RESETCONTENT, CB_SETCURSEL, CS_HREDRAW, CS_VREDRAW, ES_AUTOHSCROLL,
-        ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES, LBN_SELCHANGE,
-        LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED, LB_ADDSTRING, LB_ERR,
-        LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL, LB_SETITEMHEIGHT,
-        MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO, MINMAXINFO, MNC_CLOSE,
-        MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW, WA_INACTIVE,
-        WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
-        WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN, WM_MENUCHAR,
-        WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SIZE, WM_SYSCHAR, WM_SYSKEYDOWN, WNDCLASSW,
-        WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE,
-        WS_VSCROLL,
+        GetWindowTextLengthW, GetWindowTextW, IsChild, IsDialogMessageW, IsWindow, KillTimer,
+        LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage, RegisterClassW, SendMessageW,
+        SetCursor, SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, SetWindowTextW,
+        ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX,
+        BS_PUSHBUTTON, CBN_CLOSEUP, CBN_EDITCHANGE, CBN_KILLFOCUS, CBN_SELCHANGE, CBS_AUTOHSCROLL,
+        CBS_DROPDOWN, CBS_DROPDOWNLIST, CB_ADDSTRING, CB_GETCURSEL, CB_GETEDITSEL, CB_RESETCONTENT,
+        CB_SETCURSEL, CB_SETEDITSEL, CB_SHOWDROPDOWN, CS_HREDRAW, CS_VREDRAW, EN_CHANGE,
+        ES_AUTOHSCROLL, ES_READONLY, GWLP_USERDATA, HMENU, ICON_BIG, ICON_SMALL, IDC_ARROW, IDYES,
+        LBN_SELCHANGE, LBS_HASSTRINGS, LBS_NOINTEGRALHEIGHT, LBS_NOTIFY, LBS_OWNERDRAWFIXED,
+        LB_ADDSTRING, LB_ERR, LB_GETCURSEL, LB_GETITEMRECT, LB_RESETCONTENT, LB_SETCURSEL,
+        LB_SETITEMHEIGHT, MB_DEFBUTTON2, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_YESNO,
+        MINMAXINFO, MNC_CLOSE, MSG, SIZE_MINIMIZED, SWP_NOZORDER, SW_HIDE, SW_RESTORE, SW_SHOW,
+        WA_INACTIVE, WINDOW_EX_STYLE, WINDOW_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_CLOSE,
+        WM_COMMAND, WM_CTLCOLORSTATIC, WM_DESTROY, WM_DRAWITEM, WM_GETMINMAXINFO, WM_KEYDOWN,
+        WM_KEYUP, WM_MENUCHAR, WM_MOUSEWHEEL, WM_NCDESTROY, WM_SETICON, WM_SETREDRAW, WM_SIZE,
+        WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TIMER, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+        WS_EX_CLIENTEDGE, WS_OVERLAPPEDWINDOW, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
     };
 
     const MAIN_CLASS: &str = "ExirMain";
     const WM_APP_SHOW_UI: u32 = WM_APP + 10;
     const WM_APP_QUIT_UI: u32 = WM_APP + 11;
     const WM_APP_UI_EVENT: u32 = WM_APP + 12;
+
+    const TIMER_VK_SEARCH: usize = 3;
+    const VK_SEARCH_DEBOUNCE_MS: u32 = 120;
 
     const BST_CHECKED: usize = 1;
     const BST_UNCHECKED: usize = 0;
@@ -142,6 +149,7 @@ mod app {
     const ID_BTN_PROF_REMOVE: u16 = 205;
     const ID_BTN_PROF_UP: u16 = 206;
     const ID_BTN_PROF_DOWN: u16 = 207;
+    const ID_BTN_PROF_HIDE: u16 = 208;
 
     const ID_BTN_ADD_BINDINGS: u16 = 251;
     const ID_BTN_REMOVE_BINDING: u16 = 252;
@@ -168,11 +176,13 @@ mod app {
     const ID_EDIT_SHELL_ARGS: u16 = 315;
     const ID_EDIT_SHELL_DIR: u16 = 316;
     const ID_CHK_SHELL_HIDE: u16 = 317;
-    const ID_BTN_SAVE_BTN: u16 = 318;
+    const ID_EDIT_ACTION_LABEL: u16 = 319;
 
     const ID_BTN_SETTINGS: u16 = 401;
     const ID_BTN_APPLY: u16 = 402;
     const ID_BTN_CLOSE: u16 = 403;
+    const ID_BTN_REVERT: u16 = 404;
+    const ID_BTN_SAVE_HELP: u16 = 405;
 
     const VK_LWIN: u16 = 0x5B;
     const VK_RWIN: u16 = 0x5C;
@@ -209,6 +219,7 @@ mod app {
         pub config: Arc<RwLock<AppConfig>>,
         pub config_path: PathBuf,
         pub config_saver: ConfigSaverTrigger,
+        pub has_unsaved_changes: Arc<AtomicBool>,
         pub config_load_error: Option<String>,
         pub paused: Arc<AtomicBool>,
         pub ui_bypass_lr_mouse: Arc<AtomicBool>,
@@ -216,6 +227,8 @@ mod app {
         pub ui_visible: Arc<AtomicBool>,
         pub learn_target: Arc<RwLock<Option<LearnTarget>>>,
         pub on_config_applied: Arc<dyn Fn() + Send + Sync>,
+        pub on_live_edit: Arc<dyn Fn() + Send + Sync>,
+        pub on_revert_config: Arc<dyn Fn() -> Result<(), String> + Send + Sync>,
         pub on_config_cleared: Arc<dyn Fn() + Send + Sync>,
         pub on_detect_changed: Arc<dyn Fn(bool) + Send + Sync>,
         pub on_toggle_pause: Arc<dyn Fn() + Send + Sync>,
@@ -334,7 +347,28 @@ mod app {
         ] {
             v.push((vk, vk_name(vk)));
         }
+        for vk in [0xA2, 0xA3, 0xA0, 0xA1, 0xA4, 0xA5, 0x5B, 0x5C] {
+            v.push((vk, vk_name(vk)));
+        }
         v
+    }
+
+    fn resolve_modifier_vk(vk: u16, lparam: isize) -> Option<u16> {
+        match vk {
+            0x10 => {
+                let sc = ((lparam >> 16) & 0xFF) as u32;
+                let mapped = unsafe { MapVirtualKeyW(sc, MAPVK_VSC_TO_VK_EX) } as u16;
+                if mapped == 0xA0 || mapped == 0xA1 {
+                    Some(mapped)
+                } else {
+                    Some(0xA0)
+                }
+            }
+            0x11 => Some(if (lparam >> 24) & 1 != 0 { 0xA3 } else { 0xA2 }),
+            0x12 => Some(if (lparam >> 24) & 1 != 0 { 0xA5 } else { 0xA4 }),
+            0x5B | 0x5C | 0xA0..=0xA5 => Some(vk),
+            _ => None,
+        }
     }
 
     struct Controls {
@@ -358,6 +392,7 @@ mod app {
         btn_prof_remove: HWND,
         btn_prof_up: HWND,
         btn_prof_down: HWND,
+        btn_prof_hide: HWND,
 
         btn_add_bindings: HWND,
         btn_remove_binding: HWND,
@@ -375,6 +410,8 @@ mod app {
         btn_learn: HWND,
         lbl_action_type: HWND,
         combo_action: HWND,
+        lbl_action_label: HWND,
+        edit_action_label: HWND,
 
         btn_record: HWND,
         lbl_vk: HWND,
@@ -401,11 +438,12 @@ mod app {
         chk_shell_hide: HWND,
 
         lbl_hint: HWND,
-        btn_save_btn: HWND,
 
         lbl_status: HWND,
         btn_settings: HWND,
+        btn_revert: HWND,
         btn_apply: HWND,
+        btn_save_help: HWND,
         btn_close: HWND,
     }
 
@@ -439,14 +477,19 @@ mod app {
         hinst: HINSTANCE,
         hwnd: HWND,
         font: HFONT,
+        icon_font: HFONT,
         bridge: UiBridge,
         event_rx: mpsc::Receiver<UiEvent>,
         detect_slot: DetectSlot,
         ctrls: Controls,
         vk_choices: Vec<(u16, String)>,
+        vk_filtered_choices: Vec<(u16, String)>,
+        selected_vk: u16,
+        updating_vk_combo: bool,
 
         device_ids: Vec<String>,
         profile_names: Vec<String>,
+        profile_hidden: Vec<bool>,
         binding_ids: Vec<String>,
         binding_triggers: Vec<InputTrigger>,
         binding_labels: Vec<String>,
@@ -468,6 +511,7 @@ mod app {
         detect_active: bool,
         learn_active: bool,
         record_active: bool,
+        record_pending_mod: Option<u16>,
         add_bindings_active: bool,
         add_bindings_count: usize,
         remove_bindings_active: bool,
@@ -490,7 +534,7 @@ mod app {
         format!(
             "{}   ->   {}",
             format_trigger_short(&btn.trigger),
-            format_action_short(action)
+            format_action_list_display(action)
         )
     }
 
@@ -609,6 +653,23 @@ mod app {
             }
         }
 
+        fn sync_unsaved_ui(&self) {
+            let dirty = self.bridge.has_unsaved_changes.load(Ordering::SeqCst);
+            let label = if dirty { w!("Apply*") } else { w!("Apply") };
+            unsafe {
+                let _ = SetWindowTextW(self.ctrls.btn_apply, label);
+                let _ = EnableWindow(self.ctrls.btn_revert, dirty);
+            }
+        }
+
+        fn mark_unsaved(&mut self, hint: &str) {
+            self.bridge
+                .has_unsaved_changes
+                .store(true, Ordering::SeqCst);
+            self.sync_unsaved_ui();
+            self.set_hint(hint);
+        }
+
         fn update_status(&self) {
             let paused = self.bridge.paused.load(Ordering::SeqCst);
             {
@@ -661,6 +722,7 @@ mod app {
             }
             if self.record_active {
                 self.record_active = false;
+                self.record_pending_mod = None;
                 unsafe {
                     let _ = SetWindowTextW(self.ctrls.btn_record, w!("Record"));
                 }
@@ -762,7 +824,9 @@ mod app {
                 canon_numpad,
                 is_winusb,
                 profiles,
+                profile_hidden,
                 active_prof,
+                active_hidden,
                 img_rel,
                 buttons,
                 actions,
@@ -778,12 +842,18 @@ mod app {
                                 .get(&d.active_profile)
                                 .cloned()
                                 .unwrap_or_default();
+                            let ord = d.ordered_profiles();
+                            let hid: Vec<bool> =
+                                ord.iter().map(|p| d.is_profile_hidden(p)).collect();
+                            let act_hid = d.is_profile_hidden(&d.active_profile);
                             (
                                 d.swallow_unmapped,
                                 d.canonicalize_numpad,
                                 d.kind == ConfigDeviceKind::WinusbKeyboard,
-                                d.ordered_profiles(),
+                                ord,
+                                hid,
                                 d.active_profile.clone(),
+                                act_hid,
                                 d.image_path.clone(),
                                 d.buttons.clone(),
                                 acts,
@@ -797,7 +867,9 @@ mod app {
                     false,
                     false,
                     Vec::new(),
+                    Vec::new(),
                     String::new(),
+                    false,
                     None,
                     Vec::new(),
                     BTreeMap::new(),
@@ -858,8 +930,16 @@ mod app {
                         Some(LPARAM(0)),
                     );
                 }
+                let hide_label = if active_hidden {
+                    w!("Unhide")
+                } else {
+                    w!("Hide")
+                };
+                let _ = SetWindowTextW(self.ctrls.btn_prof_hide, hide_label);
+                let _ = EnableWindow(self.ctrls.btn_prof_hide, self.selected_device.is_some());
             }
             self.profile_names = profiles;
+            self.profile_hidden = profile_hidden;
 
             if let (Some(dev_id), Some(rel)) = (&self.selected_device, img_rel) {
                 let key = (dev_id.clone(), rel.clone());
@@ -1131,6 +1211,7 @@ mod app {
         }
 
         fn load_editor_from_selected(&mut self) {
+            self.cancel_vk_search_timer();
             let _pop = PopulatingGuard::enter(&self.populating);
             let entry = self
                 .selected_device
@@ -1181,18 +1262,15 @@ mod app {
                     let _ = SetWindowTextW(self.ctrls.edit_shell_cmd, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_args, w!(""));
                     let _ = SetWindowTextW(self.ctrls.edit_shell_dir, w!(""));
+                    let lbl_w = wide(action.label().unwrap_or(""));
+                    let _ = SetWindowTextW(self.ctrls.edit_action_label, PCWSTR(lbl_w.as_ptr()));
                     let _ = SendMessageW(
                         self.ctrls.chk_shell_hide,
                         BM_SETCHECK,
                         Some(WPARAM(BST_CHECKED)),
                         Some(LPARAM(0)),
                     );
-                    let _ = SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_SETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    );
+                    let default_vk = self.vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
                     let _ = SendMessageW(
                         self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
@@ -1201,12 +1279,15 @@ mod app {
                     );
 
                     let type_idx = match &action {
-                        Action::NoChange => 0usize,
-                        Action::SingleKey { vk } => {
+                        Action::NoChange => {
+                            self.select_vk(default_vk);
+                            0usize
+                        }
+                        Action::SingleKey { vk, .. } => {
                             self.select_vk(*vk);
                             1
                         }
-                        Action::ModifierChord { modifiers, key } => {
+                        Action::ModifierChord { modifiers, key, .. } => {
                             self.select_vk(*key);
                             for &m in modifiers {
                                 let target = match m {
@@ -1230,7 +1311,9 @@ mod app {
                         Action::ProfileSwitch {
                             mode,
                             target_device,
+                            ..
                         } => {
+                            self.select_vk(default_vk);
                             let dev_idx = target_device
                                 .as_deref()
                                 .and_then(|td| {
@@ -1278,7 +1361,9 @@ mod app {
                             args,
                             working_dir,
                             hide_window,
+                            ..
                         } => {
+                            self.select_vk(default_vk);
                             let cw = wide(command);
                             let aw = wide(args.as_deref().unwrap_or(""));
                             let dw = wide(working_dir.as_deref().unwrap_or(""));
@@ -1307,18 +1392,15 @@ mod app {
                     );
                 } else {
                     let _ = SetWindowTextW(self.ctrls.edit_trigger, w!("(none)"));
+                    let _ = SetWindowTextW(self.ctrls.edit_action_label, w!(""));
                     let _ = SendMessageW(
                         self.ctrls.combo_action,
                         CB_SETCURSEL,
                         Some(WPARAM(0)),
                         Some(LPARAM(0)),
                     );
-                    let _ = SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_SETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    );
+                    let default_vk = self.vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
+                    self.select_vk(default_vk);
                     let _ = SendMessageW(
                         self.ctrls.combo_ps_mode,
                         CB_SETCURSEL,
@@ -1331,16 +1413,22 @@ mod app {
             self.update_editor_visibility();
         }
 
-        fn select_vk(&mut self, vk: u16) {
-            if vk == 0 {
-                return;
-            }
-            let idx = if let Some(pos) = self.vk_choices.iter().position(|(k, _)| *k == vk) {
-                pos
-            } else {
-                let label = vk_name(vk);
-                let lw = wide(&label);
-                unsafe {
+        fn set_vk_combo_items(&self, items: &[(u16, String)]) {
+            unsafe {
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
+                    WM_SETREDRAW,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                );
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
+                    CB_RESETCONTENT,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                );
+                for (_, label) in items {
+                    let lw = wide(label);
                     let _ = SendMessageW(
                         self.ctrls.combo_vk,
                         CB_ADDSTRING,
@@ -1348,9 +1436,102 @@ mod app {
                         Some(LPARAM(lw.as_ptr() as isize)),
                     );
                 }
-                self.vk_choices.push((vk, label));
-                self.vk_choices.len() - 1
+                let _ = SendMessageW(
+                    self.ctrls.combo_vk,
+                    WM_SETREDRAW,
+                    Some(WPARAM(1)),
+                    Some(LPARAM(0)),
+                );
+                let _ = InvalidateRect(Some(self.ctrls.combo_vk), None, true);
+            }
+        }
+
+        fn cancel_vk_search_timer(&self) {
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), TIMER_VK_SEARCH);
+            }
+        }
+
+        fn apply_vk_search_filter(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+            let query = get_window_text(self.ctrls.combo_vk);
+            let sel = unsafe {
+                SendMessageW(
+                    self.ctrls.combo_vk,
+                    CB_GETEDITSEL,
+                    Some(WPARAM(0)),
+                    Some(LPARAM(0)),
+                )
+                .0
             };
+            let sel_start = (sel & 0xFFFF) as usize;
+            let sel_end = ((sel >> 16) & 0xFFFF) as usize;
+            let filtered = filter_vk_choices(&self.vk_choices, &query);
+            let show_dropdown = if filtered.is_empty() { 0 } else { 1 };
+            self.updating_vk_combo = true;
+            {
+                let _pop = PopulatingGuard::enter(&self.populating);
+                self.set_vk_combo_items(&filtered);
+                let qw = wide(&query);
+                unsafe {
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SHOWDROPDOWN,
+                        Some(WPARAM(show_dropdown)),
+                        Some(LPARAM(0)),
+                    );
+                    let _ = SetWindowTextW(self.ctrls.combo_vk, PCWSTR(qw.as_ptr()));
+                    let _ = SendMessageW(
+                        self.ctrls.combo_vk,
+                        CB_SETEDITSEL,
+                        Some(WPARAM(0)),
+                        Some(LPARAM(((sel_end << 16) | sel_start) as isize)),
+                    );
+                    if let Ok(cur) = LoadCursorW(None, IDC_ARROW) {
+                        let _ = SetCursor(Some(cur));
+                    }
+                }
+            }
+            self.updating_vk_combo = false;
+            self.vk_filtered_choices = filtered;
+            if let Some((vk, _)) = self
+                .vk_filtered_choices
+                .iter()
+                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+            {
+                let changed = self.selected_vk != *vk;
+                self.selected_vk = *vk;
+                if changed && self.selected_button.is_some() {
+                    return self.commit_current_button_to_memory(true);
+                }
+            }
+            None
+        }
+
+        fn select_vk(&mut self, vk: u16) {
+            self.cancel_vk_search_timer();
+            let _pop = PopulatingGuard::enter(&self.populating);
+            if vk == 0 {
+                return;
+            }
+            let mut choices_changed = false;
+            if !self.vk_choices.iter().any(|(k, _)| *k == vk) {
+                self.vk_choices.push((vk, vk_name(vk)));
+                choices_changed = true;
+            }
+            self.selected_vk = vk;
+            let needs_repopulate = choices_changed || self.vk_filtered_choices != self.vk_choices;
+            if needs_repopulate {
+                self.vk_filtered_choices = self.vk_choices.clone();
+            }
+            let idx = self
+                .vk_filtered_choices
+                .iter()
+                .position(|(k, _)| *k == vk)
+                .unwrap_or(0);
+            self.updating_vk_combo = true;
+            if needs_repopulate {
+                self.set_vk_combo_items(&self.vk_filtered_choices);
+            }
             unsafe {
                 let _ = SendMessageW(
                     self.ctrls.combo_vk,
@@ -1359,6 +1540,7 @@ mod app {
                     Some(LPARAM(0)),
                 );
             }
+            self.updating_vk_combo = false;
         }
 
         fn current_action_type_idx(&self) -> isize {
@@ -1395,6 +1577,10 @@ mod app {
             let is_ps = t == 2;
             let is_shell = t == 3;
             let is_direct = is_ps && self.current_ps_mode_idx() == 2;
+            let show_label = self.selected_button.is_some() && t != 0;
+
+            show(self.ctrls.lbl_action_label, show_label);
+            show(self.ctrls.edit_action_label, show_label);
 
             show(self.ctrls.btn_record, is_key);
             show(self.ctrls.lbl_vk, is_key);
@@ -1454,7 +1640,7 @@ mod app {
             // Left pane: profiles
             let lx = pad;
             mv(self.ctrls.lbl_profiles, lx, body_y, left_w, 18);
-            let btns_h = 3 * 28 + 2 * 6;
+            let btns_h = 4 * 28 + 3 * 6;
             let list_h = (body_h - 24 - btns_h - 8).max(80);
             mv(self.ctrls.prof_list, lx, body_y + 22, left_w, list_h);
             let bw = (left_w - 6) / 2;
@@ -1467,6 +1653,8 @@ mod app {
             by += 32;
             mv(self.ctrls.btn_prof_up, lx, by, bw, 26);
             mv(self.ctrls.btn_prof_down, lx + bw + 6, by, bw, 26);
+            by += 32;
+            mv(self.ctrls.btn_prof_hide, lx, by, left_w, 26);
 
             // Center pane toolbar and stacked canvas/list
             let cx = lx + left_w + pad;
@@ -1509,6 +1697,9 @@ mod app {
             mv(self.ctrls.lbl_action_type, rx, ry + 3, 76, 20);
             mv(self.ctrls.combo_action, rx + 80, ry, right_w - 80, 220);
             ry += 34;
+            mv(self.ctrls.lbl_action_label, rx, ry + 3, 76, 20);
+            mv(self.ctrls.edit_action_label, rx + 80, ry, right_w - 80, 24);
+            ry += 30;
 
             // Dynamic section shared origin
             let dy = ry;
@@ -1554,22 +1745,28 @@ mod app {
             mv(self.ctrls.edit_shell_dir, rx, dy + 120, right_w, 24);
             mv(self.ctrls.chk_shell_hide, rx, dy + 152, right_w, 22);
 
-            let save_y = body_y + body_h - 30;
-            mv(self.ctrls.lbl_hint, rx, save_y - 44, right_w, 38);
-            mv(self.ctrls.btn_save_btn, rx, save_y, right_w, 28);
+            mv(self.ctrls.lbl_hint, rx, body_y + body_h - 42, right_w, 38);
 
             // Bottom bar
             let by_bar = ch - bot_h + 4;
+            let right_edge = cw - pad;
+            let x_close = right_edge - 76;
+            let x_help = x_close - 6 - 26;
+            let x_apply = x_help - 6 - 76;
+            let x_revert = x_apply - 6 - 108;
+            let x_settings = x_revert - 6 - 82;
             mv(
                 self.ctrls.lbl_status,
                 pad,
                 by_bar + 5,
-                (cw - 300).max(120),
+                (x_settings - pad * 2).max(120),
                 22,
             );
-            mv(self.ctrls.btn_settings, cw - 266, by_bar, 82, 28);
-            mv(self.ctrls.btn_apply, cw - 178, by_bar, 82, 28);
-            mv(self.ctrls.btn_close, cw - 90, by_bar, 82, 28);
+            mv(self.ctrls.btn_settings, x_settings, by_bar, 82, 28);
+            mv(self.ctrls.btn_revert, x_revert, by_bar, 108, 28);
+            mv(self.ctrls.btn_apply, x_apply, by_bar, 76, 28);
+            mv(self.ctrls.btn_save_help, x_help, by_bar, 26, 28);
+            mv(self.ctrls.btn_close, x_close, by_bar, 76, 28);
 
             unsafe {
                 let _ = RedrawWindow(
@@ -1581,7 +1778,10 @@ mod app {
             }
         }
 
-        fn save_current_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
+        fn commit_current_button_to_memory(
+            &mut self,
+            refresh_list_and_canvas: bool,
+        ) -> Option<Arc<dyn Fn() + Send + Sync>> {
             let (Some(dev_id), Some(btn_id)) =
                 (self.selected_device.clone(), self.selected_button.clone())
             else {
@@ -1591,20 +1791,20 @@ mod app {
                 SendMessageW(h, BM_GETCHECK, Some(WPARAM(0)), Some(LPARAM(0))).0 as usize
                     == BST_CHECKED
             };
+            let label_raw = get_window_text(self.ctrls.edit_action_label);
+            let label_trimmed = label_raw.trim();
+            let label = if label_trimmed.is_empty() {
+                None
+            } else {
+                Some(label_trimmed.to_string())
+            };
             let selected_vk = || -> u16 {
-                let idx = unsafe {
-                    SendMessageW(
-                        self.ctrls.combo_vk,
-                        CB_GETCURSEL,
-                        Some(WPARAM(0)),
-                        Some(LPARAM(0)),
-                    )
-                    .0 as isize
-                };
+                let query = get_window_text(self.ctrls.combo_vk);
                 self.vk_choices
-                    .get(idx.max(0) as usize)
+                    .iter()
+                    .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
                     .map(|(k, _)| *k)
-                    .unwrap_or(0x41)
+                    .unwrap_or(self.selected_vk)
             };
 
             let action = match self.current_action_type_idx() {
@@ -1625,9 +1825,13 @@ mod app {
                     }
                     let key = selected_vk();
                     if modifiers.is_empty() {
-                        Action::SingleKey { vk: key }
+                        Action::SingleKey { vk: key, label }
                     } else {
-                        Action::ModifierChord { modifiers, key }
+                        Action::ModifierChord {
+                            modifiers,
+                            key,
+                            label,
+                        }
                     }
                 }
                 2 => {
@@ -1671,6 +1875,7 @@ mod app {
                     Action::ProfileSwitch {
                         mode,
                         target_device,
+                        label,
                     }
                 }
                 3 => {
@@ -1692,6 +1897,7 @@ mod app {
                             Some(dir)
                         },
                         hide_window: checked(self.ctrls.chk_shell_hide),
+                        label,
                     }
                 }
                 _ => Action::NoChange,
@@ -1703,16 +1909,21 @@ mod app {
                     dev.profiles.entry(prof).or_default().insert(btn_id, action);
                 }
             }
-            self.bridge.config_saver.request_save();
-            let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.refresh_device_view();
-            self.set_hint("Saved button action.");
-            Some(cb)
+            self.mark_unsaved("Updated (unsaved - click Apply to save).");
+            if refresh_list_and_canvas {
+                self.refresh_binding_list_rows();
+                self.sync_canvas_selection();
+            }
+            Some(Arc::clone(&self.bridge.on_live_edit))
         }
 
         fn apply_config(&self) {
+            self.bridge
+                .has_unsaved_changes
+                .store(false, Ordering::SeqCst);
             self.bridge.config_saver.request_save();
-            self.set_hint("Configuration applied and saved.");
+            self.sync_unsaved_ui();
+            self.set_hint("Changes saved to config.toml.");
         }
 
         fn delete_selected_button(&mut self) -> Option<Arc<dyn Fn() + Send + Sync>> {
@@ -1731,10 +1942,9 @@ mod app {
                 }
             }
             self.selected_button = None;
-            self.bridge.config_saver.request_save();
+            self.mark_unsaved("Removed button (unsaved - click Apply to save).");
             let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
-            self.set_hint("Removed button.");
             Some(cb)
         }
 
@@ -1759,13 +1969,12 @@ mod app {
             }
             self.remove_bindings_count += 1;
             let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.bridge.config_saver.request_save();
-            self.refresh_device_view();
-            self.deselect_binding_list();
-            self.set_hint(&format!(
-                "Removed binding ({} removed).",
+            self.mark_unsaved(&format!(
+                "Removed binding ({} removed, unsaved - click Apply to save).",
                 self.remove_bindings_count
             ));
+            self.refresh_device_view();
+            self.deselect_binding_list();
             Some(cb)
         }
 
@@ -1797,14 +2006,13 @@ mod app {
             };
             self.remove_bindings_count += removed;
             let cb = Arc::clone(&self.bridge.on_config_applied);
-            self.bridge.config_saver.request_save();
-            self.refresh_device_view();
-            self.deselect_binding_list();
-            self.set_hint(&format!(
-                "Removed {} ({} removed).",
+            self.mark_unsaved(&format!(
+                "Removed {} ({} removed, unsaved - click Apply to save).",
                 format_trigger_short(&trigger),
                 self.remove_bindings_count
             ));
+            self.refresh_device_view();
+            self.deselect_binding_list();
             Some(cb)
         }
 
@@ -1843,14 +2051,13 @@ mod app {
                 Err(new_id) => {
                     self.add_bindings_count += 1;
                     self.selected_button = Some(new_id);
-                    self.bridge.config_saver.request_save();
-                    let cb = Arc::clone(&self.bridge.on_config_applied);
-                    self.refresh_device_view();
-                    self.set_hint(&format!(
-                        "Added {} ({} added). Press more or click Finish Adding.",
+                    self.mark_unsaved(&format!(
+                        "Added {} ({} added, unsaved). Press more or click Finish Adding.",
                         format_trigger_short(&trigger),
                         self.add_bindings_count
                     ));
+                    let cb = Arc::clone(&self.bridge.on_config_applied);
+                    self.refresh_device_view();
                     Some(cb)
                 }
             }
@@ -1881,7 +2088,7 @@ mod app {
                                 }
                             }
                         }
-                        self.bridge.config_saver.request_save();
+                        self.mark_unsaved("Layout updated (unsaved - click Apply to save).");
                         return Some(Arc::clone(&self.bridge.on_config_applied));
                     }
                     None
@@ -1914,10 +2121,11 @@ mod app {
                     };
                     if let Some(id) = new_id {
                         self.selected_button = Some(id);
-                        self.bridge.config_saver.request_save();
+                        self.mark_unsaved(
+                            "Created button (unsaved - click Apply to save). Click Learn to bind.",
+                        );
                         let cb = Arc::clone(&self.bridge.on_config_applied);
                         self.refresh_device_view();
-                        self.set_hint("Created button. Click Learn to bind a physical input.");
                         return Some(cb);
                     }
                     None
@@ -1926,19 +2134,24 @@ mod app {
             }
         }
 
-        fn handle_record_key(&mut self, vk: u16) -> bool {
+        fn handle_record_key_down(
+            &mut self,
+            vk: u16,
+            lparam: isize,
+        ) -> (bool, Option<Arc<dyn Fn() + Send + Sync>>) {
             if !self.record_active {
-                return false;
+                return (false, None);
             }
             if vk == VK_ESCAPE.0 {
                 self.stop_modes();
                 self.set_hint("Recording cancelled.");
-                return true;
+                return (true, None);
             }
-            // Ignore bare modifier keys until a non-modifier key is pressed
-            if matches!(vk, 0x10..=0x12 | 0x5B | 0x5C | 0xA0..=0xA5) {
-                return true;
+            if let Some(mod_vk) = resolve_modifier_vk(vk, lparam) {
+                self.record_pending_mod = Some(mod_vk);
+                return (true, None);
             }
+            self.record_pending_mod = None;
             let down = |k: u16| unsafe { (GetKeyState(k as i32) as u16 & 0x8000) != 0 };
             let ctrl = down(VK_CONTROL);
             let shift = down(VK_SHIFT);
@@ -1968,11 +2181,59 @@ mod app {
             }
             self.stop_modes();
             self.update_editor_visibility();
+            let cb = self.commit_current_button_to_memory(true);
             self.set_hint(&format!(
-                "Recorded {}. Click Save Button to keep.",
+                "Recorded {} (unsaved - click Apply to save).",
                 vk_name(vk)
             ));
-            true
+            (true, cb)
+        }
+
+        fn handle_record_key_up(
+            &mut self,
+            vk: u16,
+            lparam: isize,
+        ) -> (bool, Option<Arc<dyn Fn() + Send + Sync>>) {
+            if !self.record_active {
+                return (false, None);
+            }
+            if let (Some(pending), Some(released)) =
+                (self.record_pending_mod, resolve_modifier_vk(vk, lparam))
+            {
+                if pending == released {
+                    self.select_vk(pending);
+                    unsafe {
+                        let _ = SendMessageW(
+                            self.ctrls.combo_action,
+                            CB_SETCURSEL,
+                            Some(WPARAM(1)),
+                            Some(LPARAM(0)),
+                        );
+                        for h in [
+                            self.ctrls.chk_ctrl,
+                            self.ctrls.chk_shift,
+                            self.ctrls.chk_alt,
+                            self.ctrls.chk_win,
+                        ] {
+                            let _ = SendMessageW(
+                                h,
+                                BM_SETCHECK,
+                                Some(WPARAM(BST_UNCHECKED)),
+                                Some(LPARAM(0)),
+                            );
+                        }
+                    }
+                    self.stop_modes();
+                    self.update_editor_visibility();
+                    let cb = self.commit_current_button_to_memory(true);
+                    self.set_hint(&format!(
+                        "Recorded {} (unsaved - click Apply to save).",
+                        vk_name(pending)
+                    ));
+                    return (true, cb);
+                }
+            }
+            (false, None)
         }
 
         fn build_learn_target(&self) -> Option<LearnTarget> {
@@ -2000,10 +2261,12 @@ mod app {
                     }
                 }
             }
-            self.bridge.config_saver.request_save();
+            self.mark_unsaved(&format!(
+                "Bound to {} (unsaved - click Apply to save).",
+                format_trigger_short(&trigger)
+            ));
             let cb = Arc::clone(&self.bridge.on_config_applied);
             self.refresh_device_view();
-            self.set_hint(&format!("Bound to {}.", format_trigger_short(&trigger)));
             cb
         }
 
@@ -2040,6 +2303,7 @@ mod app {
                     UiEvent::Refresh => {
                         st.update_status();
                         st.refresh_all();
+                        st.sync_unsaved_ui();
                     }
                     u @ (UiEvent::UpdateAvailable { .. }
                     | UiEvent::UpdateUpToDate { .. }
@@ -2513,6 +2777,7 @@ mod app {
             config: Arc::clone(&b.config),
             config_path: b.config_path.clone(),
             config_saver: b.config_saver.clone(),
+            has_unsaved_changes: Arc::clone(&b.has_unsaved_changes),
             config_load_error: b.config_load_error.clone(),
             paused: Arc::clone(&b.paused),
             ui_bypass_lr_mouse: Arc::clone(&b.ui_bypass_lr_mouse),
@@ -2520,6 +2785,8 @@ mod app {
             ui_visible: Arc::clone(&b.ui_visible),
             learn_target: Arc::clone(&b.learn_target),
             on_config_applied: Arc::clone(&b.on_config_applied),
+            on_live_edit: Arc::clone(&b.on_live_edit),
+            on_revert_config: Arc::clone(&b.on_revert_config),
             on_config_cleared: Arc::clone(&b.on_config_cleared),
             on_detect_changed: Arc::clone(&b.on_detect_changed),
             on_toggle_pause: Arc::clone(&b.on_toggle_pause),
@@ -2617,6 +2884,7 @@ mod app {
                             hid_aliases: Vec::new(),
                             active_profile: "Default".into(),
                             profile_order: vec!["Default".into()],
+                            hidden_profiles: Vec::new(),
                             buttons: Vec::new(),
                             profiles,
                         },
@@ -2631,9 +2899,8 @@ mod app {
             st.held_triggers.clear();
             st.ctrls.canvas.clear_held();
             st.select_device_default_view(&chosen_id);
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Device added (unsaved - click Apply to save).");
             st.refresh_all();
-            st.set_hint("Device ready.");
             applied
         };
         (apply_cb)();
@@ -2677,7 +2944,7 @@ mod app {
                         dev.display_name = name;
                     }
                 }
-                st.bridge.config_saver.request_save();
+                st.mark_unsaved("Device renamed (unsaved - click Apply to save).");
                 let cb = Arc::clone(&st.bridge.on_config_applied);
                 st.refresh_all();
                 Some(cb)
@@ -2719,10 +2986,9 @@ mod app {
                     }
                     st.loaded_image_key = None;
                     st.show_image_view = true;
-                    st.bridge.config_saver.request_save();
+                    st.mark_unsaved("Loaded device image (unsaved - click Apply to save).");
                     let cb = Arc::clone(&st.bridge.on_config_applied);
                     st.refresh_device_view();
-                    st.set_hint("Loaded device image.");
                     cb
                 };
                 (apply_cb)();
@@ -2770,16 +3036,21 @@ mod app {
             let Some(name) = name else {
                 return;
             };
+            let mut added = false;
             if let Ok(mut cfg) = st.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                     if !dev.profiles.contains_key(&name) {
                         dev.profiles.insert(name.clone(), BTreeMap::new());
                         dev.profile_order.push(name.clone());
                         dev.active_profile = name;
+                        added = true;
                     }
                 }
             }
-            st.bridge.config_saver.request_save();
+            if !added {
+                return;
+            }
+            st.mark_unsaved("Profile added (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -2828,16 +3099,21 @@ mod app {
             let Some(name) = next else {
                 return;
             };
+            let mut copied = false;
             if let Ok(mut cfg) = st.bridge.config.write() {
                 if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                     if !dev.profiles.contains_key(&name) {
                         dev.profiles.insert(name.clone(), map);
                         dev.profile_order.push(name.clone());
                         dev.active_profile = name;
+                        copied = true;
                     }
                 }
             }
-            st.bridge.config_saver.request_save();
+            if !copied {
+                return;
+            }
+            st.mark_unsaved("Profile copied (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -2892,7 +3168,7 @@ mod app {
             if !renamed {
                 return;
             }
-            st.bridge.config_saver.request_save();
+            st.mark_unsaved("Profile renamed (unsaved - click Apply to save).");
             let cb = Arc::clone(&st.bridge.on_config_applied);
             st.refresh_device_view();
             cb
@@ -2916,6 +3192,7 @@ mod app {
             let mut st = state.borrow_mut();
             st.set_dialog_open(false);
             if out.cleared {
+                st.bridge.has_unsaved_changes.store(false, Ordering::SeqCst);
                 st.selected_device = None;
                 st.selected_button = None;
                 st.loaded_image_key = None;
@@ -2925,6 +3202,7 @@ mod app {
                 st.ctrls.canvas.clear_held();
                 st.ctrls.canvas.set_image(None);
                 st.refresh_all();
+                st.sync_unsaved_ui();
                 st.set_hint("All data cleared.");
             } else if out.saved {
                 st.set_hint("Settings saved.");
@@ -3041,16 +3319,58 @@ mod app {
                         .encode_utf16()
                         .collect();
                 if let Some(p) = open_file_dialog_modal(state, &filter, "Select Command") {
-                    let st = state.borrow();
-                    let pw = wide(&p.display().to_string());
-                    unsafe {
-                        let _ = SetWindowTextW(st.ctrls.edit_shell_cmd, PCWSTR(pw.as_ptr()));
+                    let apply_cb = {
+                        let mut st = state.borrow_mut();
+                        let pop = PopulatingGuard::enter(&st.populating);
+                        let pw = wide(&p.display().to_string());
+                        unsafe {
+                            let _ = SetWindowTextW(st.ctrls.edit_shell_cmd, PCWSTR(pw.as_ptr()));
+                        }
+                        drop(pop);
+                        if st.selected_button.is_some() {
+                            st.commit_current_button_to_memory(true)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
                     }
                 }
                 return;
             }
             (ID_BTN_SETTINGS, c) if c == BN_CLICKED as u16 => {
                 on_settings_dispatch(state);
+                return;
+            }
+            (ID_BTN_REVERT, c) if c == BN_CLICKED as u16 => {
+                let revert_cb = {
+                    let mut st = state.borrow_mut();
+                    st.stop_modes();
+                    st.reset_edit_layout();
+                    Arc::clone(&st.bridge.on_revert_config)
+                };
+                let result = (revert_cb)();
+                let mut st = state.borrow_mut();
+                match result {
+                    Ok(()) => {
+                        st.refresh_all();
+                        st.sync_unsaved_ui();
+                        st.set_hint("Reverted to last saved config.");
+                    }
+                    Err(e) => {
+                        st.set_hint(&format!("Revert failed: {e}"));
+                    }
+                }
+                return;
+            }
+            (ID_BTN_SAVE_HELP, c) if c == BN_CLICKED as u16 => {
+                show_notice_box(
+                    state,
+                    w!("Saving & Reverting Changes"),
+                    "Changes in this window take effect immediately in memory so you can test bindings right away.\n\nClick Apply to save your changes permanently to config.toml.\n\nClick Revert Changes (or exit EXIR from the tray without clicking Apply) to discard unsaved changes.\n\nClosing this window hides EXIR to the system tray while keeping your live edits active.",
+                    MB_OK | MB_ICONINFORMATION,
+                );
                 return;
             }
             (ID_BTN_APPLY, c) if c == BN_CLICKED as u16 => {
@@ -3195,21 +3515,134 @@ mod app {
                         st.selected_device.clone(),
                         st.profile_names.get(idx.max(0) as usize).cloned(),
                     ) {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
-                                dev.active_profile = name;
+                                if dev.active_profile != name {
+                                    dev.active_profile = name;
+                                    changed = true;
+                                }
                             }
                         }
-                        st.bridge.config_saver.request_save();
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if changed {
+                            st.mark_unsaved("Profile switched (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_COMBO_ACTION, c) if c == CBN_SELCHANGE as u16 => {
                     st.update_editor_visibility();
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_EDIT_ACTION_LABEL, c) if c == EN_CHANGE as u16 => {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
                 }
                 (ID_COMBO_PS_MODE, c) if c == CBN_SELCHANGE as u16 => {
                     st.update_editor_visibility();
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_COMBO_PS_PROFILE, c) if c == CBN_SELCHANGE as u16 => {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_CHK_CTRL, c)
+                | (ID_CHK_SHIFT, c)
+                | (ID_CHK_ALT, c)
+                | (ID_CHK_WIN, c)
+                | (ID_CHK_SHELL_HIDE, c)
+                    if c == BN_CLICKED as u16 =>
+                {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_EDIT_SHELL_CMD, c) | (ID_EDIT_SHELL_ARGS, c) | (ID_EDIT_SHELL_DIR, c)
+                    if c == EN_CHANGE as u16 =>
+                {
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
+                }
+                (ID_COMBO_VK, c) if c == CBN_EDITCHANGE as u16 => {
+                    if !st.updating_vk_combo && !st.populating.get() {
+                        unsafe {
+                            let _ = SetTimer(
+                                Some(st.hwnd),
+                                TIMER_VK_SEARCH,
+                                VK_SEARCH_DEBOUNCE_MS,
+                                None,
+                            );
+                        }
+                    }
+                }
+                (ID_COMBO_VK, c) if c == CBN_SELCHANGE as u16 => {
+                    if !st.updating_vk_combo {
+                        st.cancel_vk_search_timer();
+                        let idx = unsafe {
+                            SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_GETCURSEL,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            )
+                            .0 as isize
+                        };
+                        if idx >= 0 {
+                            if let Some((vk, _)) = st.vk_filtered_choices.get(idx as usize) {
+                                st.selected_vk = *vk;
+                                if st.selected_button.is_some() {
+                                    deferred_apply = st.commit_current_button_to_memory(true);
+                                }
+                            }
+                        }
+                    }
+                }
+                (ID_COMBO_VK, c) if c == CBN_KILLFOCUS as u16 || c == CBN_CLOSEUP as u16 => {
+                    if !st.updating_vk_combo {
+                        st.cancel_vk_search_timer();
+                        let prev_vk = st.selected_vk;
+                        let mut matched = false;
+                        if c == CBN_CLOSEUP as u16 {
+                            let idx = unsafe {
+                                SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_GETCURSEL,
+                                    Some(WPARAM(0)),
+                                    Some(LPARAM(0)),
+                                )
+                                .0 as isize
+                            };
+                            if idx >= 0 {
+                                if let Some((vk, _)) = st.vk_filtered_choices.get(idx as usize) {
+                                    st.selected_vk = *vk;
+                                    matched = true;
+                                }
+                            }
+                        }
+                        if !matched {
+                            let query = get_window_text(st.ctrls.combo_vk);
+                            if let Some((vk, _)) = st
+                                .vk_choices
+                                .iter()
+                                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                            {
+                                st.selected_vk = *vk;
+                            }
+                        }
+                        let vk = st.selected_vk;
+                        st.select_vk(vk);
+                        if vk != prev_vk && st.selected_button.is_some() {
+                            deferred_apply = st.commit_current_button_to_memory(true);
+                        }
+                    }
                 }
                 (ID_COMBO_PS_DEVICE, c) if c == CBN_SELCHANGE as u16 => {
                     let idx = unsafe {
@@ -3226,6 +3659,9 @@ mod app {
                         .get(idx.max(0) as usize)
                         .and_then(|o| o.clone());
                     st.refresh_ps_profile_list(target.as_deref());
+                    if st.selected_button.is_some() {
+                        deferred_apply = st.commit_current_button_to_memory(true);
+                    }
                 }
                 (ID_BTN_ZOOM_OUT, c) if c == BN_CLICKED as u16 => {
                     let next = st.ctrls.canvas.zoom() - 0.15;
@@ -3269,7 +3705,9 @@ mod app {
                                 dev.swallow_unmapped = on;
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved(
+                            "Updated Swallow Unmapped (unsaved - click Apply to save).",
+                        );
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
@@ -3295,27 +3733,32 @@ mod app {
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        st.mark_unsaved("Updated Ignore NumLock (unsaved - click Apply to save).");
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                     }
                 }
                 (ID_BTN_PROF_REMOVE, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut removed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 if dev.profiles.len() > 1 {
                                     let cur = dev.active_profile.clone();
                                     dev.profiles.remove(&cur);
                                     dev.profile_order.retain(|p| p != &cur);
+                                    dev.hidden_profiles.retain(|p| p != &cur);
                                     if let Some(next) = dev.ordered_profiles().first().cloned() {
                                         dev.active_profile = next;
                                     }
+                                    removed = true;
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if removed {
+                            st.mark_unsaved("Profile removed (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_BIND_SORT, c) if c == BN_CLICKED as u16 => {
@@ -3328,15 +3771,14 @@ mod app {
                             None
                         };
                         if let Some(asc) = sorted_asc {
-                            st.bridge.config_saver.request_save();
+                            let msg = if asc {
+                                "Sorted bindings A-Z (unsaved - click Apply to save)."
+                            } else {
+                                "Sorted bindings Z-A (unsaved - click Apply to save)."
+                            };
+                            st.mark_unsaved(msg);
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
-                            let msg = if asc {
-                                "Sorted bindings A-Z."
-                            } else {
-                                "Sorted bindings Z-A."
-                            };
-                            st.set_hint(msg);
                         }
                     }
                 }
@@ -3352,7 +3794,7 @@ mod app {
                             false
                         };
                         if changed {
-                            st.bridge.config_saver.request_save();
+                            st.mark_unsaved("Reordered bindings (unsaved - click Apply to save).");
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
                         }
@@ -3370,7 +3812,7 @@ mod app {
                             false
                         };
                         if changed {
-                            st.bridge.config_saver.request_save();
+                            st.mark_unsaved("Reordered bindings (unsaved - click Apply to save).");
                             deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                             st.refresh_device_view();
                         }
@@ -3378,6 +3820,7 @@ mod app {
                 }
                 (ID_BTN_PROF_UP, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 let mut order = dev.ordered_profiles();
@@ -3387,17 +3830,21 @@ mod app {
                                     if idx > 0 {
                                         order.swap(idx, idx - 1);
                                         dev.profile_order = order;
+                                        changed = true;
                                     }
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
-                        deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
-                        st.refresh_device_view();
+                        if changed {
+                            st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
                     }
                 }
                 (ID_BTN_PROF_DOWN, c) if c == BN_CLICKED as u16 => {
                     if let Some(dev_id) = st.selected_device.clone() {
+                        let mut changed = false;
                         if let Ok(mut cfg) = st.bridge.config.write() {
                             if let Some(dev) = cfg.devices.get_mut(&dev_id) {
                                 let mut order = dev.ordered_profiles();
@@ -3407,11 +3854,29 @@ mod app {
                                     if idx + 1 < order.len() {
                                         order.swap(idx, idx + 1);
                                         dev.profile_order = order;
+                                        changed = true;
                                     }
                                 }
                             }
                         }
-                        st.bridge.config_saver.request_save();
+                        if changed {
+                            st.mark_unsaved("Reordered profiles (unsaved - click Apply to save).");
+                            deferred_apply = Some(Arc::clone(&st.bridge.on_live_edit));
+                            st.refresh_device_view();
+                        }
+                    }
+                }
+                (ID_BTN_PROF_HIDE, c) if c == BN_CLICKED as u16 => {
+                    if let Some(dev_id) = st.selected_device.clone() {
+                        if let Ok(mut cfg) = st.bridge.config.write() {
+                            if let Some(dev) = cfg.devices.get_mut(&dev_id) {
+                                let cur = dev.active_profile.clone();
+                                dev.toggle_profile_hidden(&cur);
+                            }
+                        }
+                        st.mark_unsaved(
+                            "Updated profile visibility (unsaved - click Apply to save).",
+                        );
                         deferred_apply = Some(Arc::clone(&st.bridge.on_config_applied));
                         st.refresh_device_view();
                     }
@@ -3449,9 +3914,6 @@ mod app {
                         st.sync_bypass_flags();
                         st.set_hint("Press target key or chord (Esc cancels)...");
                     }
-                }
-                (ID_BTN_SAVE_BTN, c) if c == BN_CLICKED as u16 => {
-                    deferred_apply = st.save_current_button();
                 }
                 _ => {}
             }
@@ -3612,6 +4074,10 @@ mod app {
                     if data.populating.get()
                         || (code != BN_CLICKED as u16
                             && code != CBN_SELCHANGE as u16
+                            && code != CBN_EDITCHANGE as u16
+                            && code != CBN_KILLFOCUS as u16
+                            && code != CBN_CLOSEUP as u16
+                            && code != EN_CHANGE as u16
                             && code != LBN_SELCHANGE as u16)
                     {
                         return LRESULT(0);
@@ -3619,11 +4085,105 @@ mod app {
                     handle_command_dispatch(&data.state, id, code);
                     return LRESULT(0);
                 }
+                WM_TIMER => {
+                    if wparam.0 == TIMER_VK_SEARCH {
+                        // Invoke live-edit callback outside RefCell borrow
+                        let apply_cb = {
+                            let mut st = data.state.borrow_mut();
+                            st.cancel_vk_search_timer();
+                            let focus = unsafe { GetFocus() };
+                            let in_combo_vk = focus == st.ctrls.combo_vk
+                                || unsafe { IsChild(st.ctrls.combo_vk, focus) }.as_bool();
+                            if in_combo_vk
+                                && st.selected_button.is_some()
+                                && !st.updating_vk_combo
+                                && !st.populating.get()
+                            {
+                                st.apply_vk_search_filter()
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(cb) = apply_cb {
+                            (cb)();
+                        }
+                        return LRESULT(0);
+                    }
+                }
                 WM_MENUCHAR => {
                     return LRESULT((MNC_CLOSE as isize) << 16);
                 }
                 WM_DRAWITEM => {
                     let dis = &*(lparam.0 as *const DRAWITEMSTRUCT);
+                    if dis.CtlID == ID_PROF_LIST as u32 && dis.itemID != u32::MAX {
+                        let Ok(st) = data.state.try_borrow() else {
+                            let _ = InvalidateRect(Some(dis.hwndItem), Some(&dis.rcItem), false);
+                            return LRESULT(1);
+                        };
+                        let idx = dis.itemID as usize;
+                        let selected = (dis.itemState.0 & ODS_SELECTED.0) != 0;
+                        let hidden = st.profile_hidden.get(idx) == Some(&true);
+                        let (bg, fg, icon_fg) = if selected {
+                            (
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHT)),
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+                                COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT)),
+                            )
+                        } else {
+                            (
+                                COLORREF(GetSysColor(COLOR_WINDOW)),
+                                COLORREF(GetSysColor(COLOR_WINDOWTEXT)),
+                                COLORREF(GetSysColor(COLOR_GRAYTEXT)),
+                            )
+                        };
+                        let label = st.profile_names.get(idx).cloned().unwrap_or_default();
+                        let hdc = dis.hDC;
+                        unsafe {
+                            let brush = CreateSolidBrush(bg);
+                            let old_brush = SelectObject(hdc, HGDIOBJ(brush.0));
+                            let _ = FillRect(hdc, &dis.rcItem, brush);
+                            let _ = SelectObject(hdc, old_brush);
+                            let _ = DeleteObject(HGDIOBJ(brush.0));
+                            let _ = SetBkMode(hdc, TRANSPARENT);
+                            let old_text = SetTextColor(hdc, fg);
+                            let old_font = SelectObject(hdc, HGDIOBJ(st.font.0));
+                            let mut text: Vec<u16> = label.encode_utf16().collect();
+                            let dpi_y = GetDeviceCaps(Some(hdc), LOGPIXELSY).max(96);
+                            let icon_pad = ((22 * dpi_y) / 96).max(22);
+                            let mut rc = dis.rcItem;
+                            rc.left += 4;
+                            rc.right -= if hidden { icon_pad } else { 4 };
+                            let _ = DrawTextW(
+                                hdc,
+                                &mut text,
+                                &mut rc,
+                                DT_LEFT
+                                    | DT_VCENTER
+                                    | DT_SINGLELINE
+                                    | DT_NOPREFIX
+                                    | DT_END_ELLIPSIS,
+                            );
+                            if hidden {
+                                let _ = SelectObject(hdc, HGDIOBJ(st.icon_font.0));
+                                let _ = SetTextColor(hdc, icon_fg);
+                                let mut icon: Vec<u16> = "\u{ED1A}".encode_utf16().collect();
+                                let mut irc = dis.rcItem;
+                                irc.right -= 4;
+                                let _ = DrawTextW(
+                                    hdc,
+                                    &mut icon,
+                                    &mut irc,
+                                    DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX,
+                                );
+                            }
+                            let _ = SelectObject(hdc, old_font);
+                            let _ = SetTextColor(hdc, old_text);
+                            if (dis.itemState.0 & ODS_FOCUS.0) != 0 {
+                                let _ = DrawFocusRect(hdc, &dis.rcItem);
+                            }
+                        }
+                        return LRESULT(1);
+                    }
                     if dis.CtlID == ID_BINDING_LIST as u32 && dis.itemID != u32::MAX {
                         let Ok(st) = data.state.try_borrow() else {
                             let _ = InvalidateRect(Some(dis.hwndItem), Some(&dis.rcItem), false);
@@ -3840,11 +4400,11 @@ mod app {
             let push = WINDOW_STYLE(BS_PUSHBUTTON as u32) | WS_TABSTOP;
             let chk = WINDOW_STYLE(BS_AUTOCHECKBOX as u32) | WS_TABSTOP;
             let combo = WINDOW_STYLE(CBS_DROPDOWNLIST as u32) | WS_VSCROLL | WS_TABSTOP;
+            let combo_vk_style =
+                WINDOW_STYLE((CBS_DROPDOWN | CBS_AUTOHSCROLL) as u32) | WS_VSCROLL | WS_TABSTOP;
             let edit = WINDOW_STYLE(ES_AUTOHSCROLL as u32) | WS_TABSTOP;
             let edit_ro = WINDOW_STYLE((ES_AUTOHSCROLL | ES_READONLY) as u32);
-            let lb =
-                WINDOW_STYLE((LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32) | WS_VSCROLL | WS_TABSTOP;
-            let lb_binding = WINDOW_STYLE(
+            let lb_owner = WINDOW_STYLE(
                 (LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT) as u32,
             ) | WS_VSCROLL
                 | WS_TABSTOP;
@@ -3964,7 +4524,16 @@ mod app {
                     none,
                     0,
                 ),
-                prof_list: make_ctrl(hinst, hwnd, font, "LISTBOX", "", lb, brd, ID_PROF_LIST),
+                prof_list: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "LISTBOX",
+                    "",
+                    lb_owner,
+                    brd,
+                    ID_PROF_LIST,
+                ),
                 btn_prof_add: make_ctrl(
                     hinst,
                     hwnd,
@@ -4025,6 +4594,16 @@ mod app {
                     none,
                     ID_BTN_PROF_DOWN,
                 ),
+                btn_prof_hide: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Hide",
+                    push,
+                    none,
+                    ID_BTN_PROF_HIDE,
+                ),
 
                 btn_add_bindings: make_ctrl(
                     hinst,
@@ -4062,7 +4641,7 @@ mod app {
                     font,
                     "LISTBOX",
                     "",
-                    lb_binding,
+                    lb_owner,
                     brd,
                     ID_BINDING_LIST,
                 ),
@@ -4168,6 +4747,26 @@ mod app {
                     none,
                     ID_COMBO_ACTION,
                 ),
+                lbl_action_label: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "STATIC",
+                    "Label:",
+                    WINDOW_STYLE(0),
+                    none,
+                    0,
+                ),
+                edit_action_label: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "EDIT",
+                    "",
+                    edit,
+                    brd,
+                    ID_EDIT_ACTION_LABEL,
+                ),
 
                 btn_record: make_ctrl(
                     hinst,
@@ -4189,7 +4788,16 @@ mod app {
                     none,
                     0,
                 ),
-                combo_vk: make_ctrl(hinst, hwnd, font, "COMBOBOX", "", combo, none, ID_COMBO_VK),
+                combo_vk: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "COMBOBOX",
+                    "",
+                    combo_vk_style,
+                    none,
+                    ID_COMBO_VK,
+                ),
                 chk_ctrl: make_ctrl(hinst, hwnd, font, "BUTTON", "Ctrl", chk, none, ID_CHK_CTRL),
                 chk_shift: make_ctrl(
                     hinst,
@@ -4347,16 +4955,6 @@ mod app {
                 ),
 
                 lbl_hint: make_ctrl(hinst, hwnd, font, "STATIC", "", WINDOW_STYLE(0), none, 0),
-                btn_save_btn: make_ctrl(
-                    hinst,
-                    hwnd,
-                    font,
-                    "BUTTON",
-                    "Save Button",
-                    push,
-                    none,
-                    ID_BTN_SAVE_BTN,
-                ),
 
                 lbl_status: make_ctrl(
                     hinst,
@@ -4373,10 +4971,20 @@ mod app {
                     hwnd,
                     font,
                     "BUTTON",
-                    "Settings",
+                    "Settings...",
                     push,
                     none,
                     ID_BTN_SETTINGS,
+                ),
+                btn_revert: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "Revert Changes",
+                    push,
+                    none,
+                    ID_BTN_REVERT,
                 ),
                 btn_apply: make_ctrl(
                     hinst,
@@ -4387,6 +4995,16 @@ mod app {
                     push,
                     none,
                     ID_BTN_APPLY,
+                ),
+                btn_save_help: make_ctrl(
+                    hinst,
+                    hwnd,
+                    font,
+                    "BUTTON",
+                    "?",
+                    push,
+                    none,
+                    ID_BTN_SAVE_HELP,
                 ),
                 btn_close: make_ctrl(
                     hinst,
@@ -4411,6 +5029,12 @@ mod app {
                 }
             };
             let item_h = ((20 * dpi_y) / 96).max(20) as isize;
+            let _ = SendMessageW(
+                ctrls.prof_list,
+                LB_SETITEMHEIGHT,
+                Some(WPARAM(0)),
+                Some(LPARAM(item_h)),
+            );
             let _ = SendMessageW(
                 ctrls.binding_list,
                 LB_SETITEMHEIGHT,
@@ -4466,17 +5090,24 @@ mod app {
             );
 
             let populating = Rc::new(Cell::new(false));
+            let vk_filtered_choices = vk_choices.clone();
+            let selected_vk = vk_choices.first().map(|(k, _)| *k).unwrap_or(0x41);
             let state = Rc::new(RefCell::new(MainState {
                 hinst,
                 hwnd,
                 font,
+                icon_font,
                 bridge,
                 event_rx,
                 detect_slot: Arc::new(Mutex::new(None)),
                 ctrls,
                 vk_choices,
+                vk_filtered_choices,
+                selected_vk,
+                updating_vk_combo: false,
                 device_ids: Vec::new(),
                 profile_names: Vec::new(),
+                profile_hidden: Vec::new(),
                 binding_ids: Vec::new(),
                 binding_triggers: Vec::new(),
                 binding_labels: Vec::new(),
@@ -4496,6 +5127,7 @@ mod app {
                 detect_active: false,
                 learn_active: false,
                 record_active: false,
+                record_pending_mod: None,
                 add_bindings_active: false,
                 add_bindings_count: 0,
                 remove_bindings_active: false,
@@ -4517,6 +5149,7 @@ mod app {
                 let _pop = PopulatingGuard::enter(&populating);
                 let mut st = state.borrow_mut();
                 st.refresh_all();
+                st.sync_unsaved_ui();
                 st.sync_bypass_flags();
             }
 
@@ -4530,9 +5163,12 @@ mod app {
 
             let is_editable_edit = |h: HWND| {
                 let st = state.borrow();
-                h == st.ctrls.edit_shell_cmd
+                h == st.ctrls.edit_action_label
+                    || h == st.ctrls.edit_shell_cmd
                     || h == st.ctrls.edit_shell_args
                     || h == st.ctrls.edit_shell_dir
+                    || h == st.ctrls.combo_vk
+                    || IsChild(st.ctrls.combo_vk, h).as_bool()
             };
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
@@ -4540,46 +5176,172 @@ mod app {
                     continue;
                 }
                 if msg.message == WM_CHAR
-                    && (!is_editable_edit(msg.hwnd) || msg.wParam.0 == 0x0D || msg.wParam.0 == 0x1B)
+                    && (!is_editable_edit(msg.hwnd)
+                        || msg.wParam.0 == 0x0D
+                        || msg.wParam.0 == 0x1B
+                        || msg.wParam.0 == 0x7F)
                 {
                     continue;
                 }
-                if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
+                if msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP {
                     let vk = msg.wParam.0 as u16;
-                    let consumed = {
+                    let (consumed, apply_cb) = {
                         let _pop = PopulatingGuard::enter(&populating);
                         let mut st = state.borrow_mut();
                         if st.record_active {
-                            st.handle_record_key(vk)
+                            st.handle_record_key_up(vk, msg.lParam.0)
+                        } else {
+                            (false, None)
+                        }
+                    };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
+                    }
+                    if consumed {
+                        continue;
+                    }
+                }
+                if msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN {
+                    let vk = msg.wParam.0 as u16;
+                    let (consumed, apply_cb) = {
+                        let _pop = PopulatingGuard::enter(&populating);
+                        let mut st = state.borrow_mut();
+                        if st.record_active {
+                            st.handle_record_key_down(vk, msg.lParam.0)
                         } else if st.learn_active && vk == VK_ESCAPE.0 {
                             st.stop_modes();
                             st.set_hint("Learn cancelled.");
-                            true
+                            (true, None)
                         } else if st.add_bindings_active && vk == VK_ESCAPE.0 {
                             let count = st.add_bindings_count;
                             st.stop_modes();
                             st.set_hint(&format!("Finished adding ({count} added)."));
-                            true
+                            (true, None)
                         } else if st.remove_bindings_active && vk == VK_ESCAPE.0 {
                             let count = st.remove_bindings_count;
                             st.stop_modes();
                             st.set_hint(&format!("Finished removing ({count} removed)."));
-                            true
+                            (true, None)
                         } else {
-                            false
+                            (false, None)
                         }
                     };
+                    if let Some(cb) = apply_cb {
+                        (cb)();
+                    }
                     if consumed {
                         continue;
                     }
                 }
                 if msg.message == WM_KEYDOWN {
                     let vk = msg.wParam.0 as u16;
+                    if vk == VK_BACK.0
+                        && (GetKeyState(VK_CONTROL as i32) as u16 & 0x8000) != 0
+                        && (GetKeyState(VK_MENU as i32) as u16 & 0x8000) == 0
+                    {
+                        let focus = GetFocus();
+                        if is_editable_edit(focus) {
+                            let mut start: u32 = 0;
+                            let mut end: u32 = 0;
+                            let _ = SendMessageW(
+                                focus,
+                                EM_GETSEL,
+                                Some(WPARAM(&mut start as *mut u32 as usize)),
+                                Some(LPARAM(&mut end as *mut u32 as isize)),
+                            );
+                            let len = GetWindowTextLengthW(focus);
+                            let units = if len > 0 {
+                                let mut buf = vec![0u16; (len as usize) + 1];
+                                let copied = GetWindowTextW(focus, &mut buf) as usize;
+                                buf.truncate(copied);
+                                buf
+                            } else {
+                                Vec::new()
+                            };
+                            let (del_start, del_end) =
+                                prev_word_delete_range(&units, start as usize, end as usize);
+                            if del_start < del_end {
+                                let _ = SendMessageW(
+                                    focus,
+                                    EM_SETSEL,
+                                    Some(WPARAM(del_start)),
+                                    Some(LPARAM(del_end as isize)),
+                                );
+                                let _ = SendMessageW(
+                                    focus,
+                                    EM_REPLACESEL,
+                                    Some(WPARAM(1)),
+                                    Some(LPARAM(w!("").as_ptr() as isize)),
+                                );
+                            }
+                            continue;
+                        }
+                    }
                     if vk == VK_ESCAPE.0 {
+                        let focus = GetFocus();
+                        let in_combo_vk = {
+                            let st = state.borrow();
+                            focus == st.ctrls.combo_vk
+                                || IsChild(st.ctrls.combo_vk, focus).as_bool()
+                        };
+                        if in_combo_vk {
+                            let _pop = PopulatingGuard::enter(&populating);
+                            let mut st = state.borrow_mut();
+                            st.cancel_vk_search_timer();
+                            let _ = SendMessageW(
+                                st.ctrls.combo_vk,
+                                CB_SHOWDROPDOWN,
+                                Some(WPARAM(0)),
+                                Some(LPARAM(0)),
+                            );
+                            let k = st.selected_vk;
+                            st.select_vk(k);
+                        }
                         continue;
                     }
                     if vk == VK_RETURN.0 {
                         let focus = GetFocus();
+                        let in_combo_vk = {
+                            let st = state.borrow();
+                            focus == st.ctrls.combo_vk
+                                || IsChild(st.ctrls.combo_vk, focus).as_bool()
+                        };
+                        if in_combo_vk {
+                            let apply_cb = {
+                                let _pop = PopulatingGuard::enter(&populating);
+                                let mut st = state.borrow_mut();
+                                st.cancel_vk_search_timer();
+                                let prev_vk = st.selected_vk;
+                                let query = get_window_text(st.ctrls.combo_vk);
+                                let filtered = filter_vk_choices(&st.vk_choices, &query);
+                                if let Some((k, _)) = st
+                                    .vk_choices
+                                    .iter()
+                                    .find(|(_, lbl)| lbl.eq_ignore_ascii_case(query.trim()))
+                                {
+                                    st.selected_vk = *k;
+                                } else if filtered.len() == 1 {
+                                    st.selected_vk = filtered[0].0;
+                                }
+                                let _ = SendMessageW(
+                                    st.ctrls.combo_vk,
+                                    CB_SHOWDROPDOWN,
+                                    Some(WPARAM(0)),
+                                    Some(LPARAM(0)),
+                                );
+                                let k = st.selected_vk;
+                                st.select_vk(k);
+                                if k != prev_vk && st.selected_button.is_some() {
+                                    st.commit_current_button_to_memory(true)
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(cb) = apply_cb {
+                                (cb)();
+                            }
+                            continue;
+                        }
                         let swallow = {
                             let st = state.borrow();
                             let c = &st.ctrls;
@@ -4587,6 +5349,7 @@ mod app {
                                 || focus == c.binding_list
                                 || focus == c.prof_list
                                 || focus == c.edit_trigger
+                                || focus == c.edit_action_label
                                 || focus == c.edit_shell_cmd
                                 || focus == c.edit_shell_args
                                 || focus == c.edit_shell_dir

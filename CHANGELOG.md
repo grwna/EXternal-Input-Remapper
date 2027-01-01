@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ## [Unreleased]
 
+### Added
+
+- **Hide** / **Unhide** toggle in the Profiles pane, marking hidden profiles with a hidden-eye icon. Hidden profiles are skipped by `NextProfile` / `PrevProfile` quick-swap cycling and omitted from the tray menu and tray quick popup (an active hidden profile stays in the popup dropdown until you switch away), but remain accessible in the main window and via `DirectProfile` bindings. Stored per device as `hidden_profiles` in `config.toml`.
+- Optional **Label** field in the Action editor for any non-`NoChange` action (`SingleKey`, `ModifierChord`, `ProfileSwitch`, `ShellCommand`), shown as `Trigger -> Label (Action)` in List View and as the label in Image View.
+- Bare modifier keys (`LCtrl`, `RCtrl`, `LShift`, `RShift`, `LAlt`, `RAlt`, `Win`, `RWin`) can be mapped directly as a single key via the **Key** box or by tapping the modifier in **Record** mode.
+- **Revert Changes** button (enabled when there are unsaved edits) and a **`?`** button next to **Apply** explaining the saving workflow.
+
+### Changed
+
+- Main-window edits (action fields, bindings, profiles, device checkboxes, layout) now take effect immediately in memory so bindings can be tested live. The **Save Button** is removed; click **Apply** (shown as **Apply*** when there are unsaved changes) to write changes permanently to `config.toml`. Closing the window hides EXIR to the tray while keeping live edits active; clicking **Revert Changes** or exiting from the tray without applying discards unsaved edits.
+- The **Key** box is now editable and filters key choices live by substring as you type, ranking prefix matches first.
+
+### Fixed
+
+- Tray quick popup now updates in place instead of rebuilding, eliminating flicker when switching profiles or refreshing pause, connection, and hidden-profile state.
+
 ## [0.2.0] - 2026-12-29
 
 ### Added

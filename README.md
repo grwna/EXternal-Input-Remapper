@@ -20,7 +20,7 @@ I built EXIR to handle both devices in one lightweight app, with profiles per de
 - **Mouse remapping:** Remaps mouse side buttons, middle click, and wheel per device using standard Windows input APIs with zero driver changes.
 - **Actions:** Hold-through keys and chords (holding a button keeps the mapped key or shortcut held until released, including `F13`-`F24`), per-device profile switching, and running commands or scripts in the background.
 - **Native Windows UI:** Starts in a List View with batch `Add Bindings` capture (no photo required), with an optional Image View to place transparent button outlines over a device photo, zoom with buttons or trackpad pinch, and bind inputs with Learn and Record.
-- **Portable:** Single ~1.3 MB portable `.exe`. Data is saved next to the binary when writable; otherwise it notifies you and falls back to `%APPDATA%\EXIR\`. Includes an optional SHA-256 verified update checker.
+- **Portable:** Single portable `.exe`. Data is saved next to the binary when writable; otherwise it notifies you and falls back to `%APPDATA%\EXIR\`. Includes an optional SHA-256 verified update checker.
 
 ## Limitations
 

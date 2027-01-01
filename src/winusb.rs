@@ -83,6 +83,7 @@ pub enum WinUsbMode {
     LiveConfig {
         config: Arc<RwLock<AppConfig>>,
         config_saver: ConfigSaverTrigger,
+        has_unsaved_changes: Arc<AtomicBool>,
         profile_generation: Arc<AtomicU64>,
         learn_target: Arc<RwLock<Option<crate::ui::LearnTarget>>>,
         connected_paths: Arc<RwLock<HashSet<String>>>,
@@ -628,6 +629,7 @@ pub fn spawn_winusb_reader(
             let WinUsbMode::LiveConfig {
                 config,
                 config_saver,
+                has_unsaved_changes,
                 connected_paths,
                 ..
             } = mode
@@ -651,7 +653,9 @@ pub fn spawn_winusb_reader(
                 let _ = log_tx.send(format!(
                     "[winusb] updated interface_path for device={id} via VID:PID fallback"
                 ));
-                config_saver.request_save();
+                if !has_unsaved_changes.load(Ordering::SeqCst) {
+                    config_saver.request_save();
+                }
             }
             Some(id)
         };

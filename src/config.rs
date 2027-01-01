@@ -216,6 +216,8 @@ pub struct DeviceConfig {
     pub active_profile: String,
     #[serde(default)]
     pub profile_order: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hidden_profiles: Vec<String>,
     #[serde(default)]
     pub buttons: Vec<ButtonConfig>,
     #[serde(default)]
@@ -237,6 +239,36 @@ impl DeviceConfig {
             }
         }
         out
+    }
+
+    pub fn is_profile_hidden(&self, name: &str) -> bool {
+        self.hidden_profiles.iter().any(|p| p == name)
+    }
+
+    // Toggles profile visibility and returns true when now hidden
+    pub fn toggle_profile_hidden(&mut self, name: &str) -> bool {
+        if self.is_profile_hidden(name) {
+            self.hidden_profiles.retain(|p| p != name);
+            false
+        } else {
+            self.hidden_profiles.push(name.to_string());
+            true
+        }
+    }
+
+    pub fn visible_profiles(&self) -> Vec<String> {
+        self.ordered_profiles()
+            .into_iter()
+            .filter(|p| !self.is_profile_hidden(p))
+            .collect()
+    }
+
+    // Keeps active profile visible in tray while it is hidden
+    pub fn tray_visible_profiles(&self) -> Vec<String> {
+        self.ordered_profiles()
+            .into_iter()
+            .filter(|p| !self.is_profile_hidden(p) || p == &self.active_profile)
+            .collect()
     }
 
     // Sorts buttons A-Z by trigger label, or Z-A when already sorted A-Z
@@ -372,6 +404,11 @@ impl AppConfig {
                         *slot = new_name.to_string();
                     }
                 }
+                for hidden in &mut dev.hidden_profiles {
+                    if hidden == old_name {
+                        *hidden = new_name.to_string();
+                    }
+                }
                 if dev.active_profile == old_name {
                     dev.active_profile = new_name.to_string();
                 }
@@ -391,6 +428,7 @@ impl AppConfig {
                     if let Action::ProfileSwitch {
                         mode: ProfileSwitchMode::DirectProfile { name },
                         target_device,
+                        ..
                     } = action
                     {
                         let targets_dev = match target_device.as_deref() {
@@ -455,19 +493,23 @@ impl AppConfig {
                 if order.is_empty() {
                     return None;
                 }
-                let current = order.iter().position(|p| p == &dev.active_profile);
-                let next_idx = match (mode, current) {
-                    (ProfileSwitchMode::NextProfile, Some(i)) => (i + 1) % order.len(),
-                    (ProfileSwitchMode::NextProfile, None) => 0,
-                    (ProfileSwitchMode::PrevProfile, Some(i)) => {
-                        (i + order.len() - 1) % order.len()
-                    }
-                    (ProfileSwitchMode::PrevProfile, None) => order.len() - 1,
-                    _ => unreachable!(),
+                let len = order.len() as isize;
+                let forward = matches!(mode, ProfileSwitchMode::NextProfile);
+                let start = match order.iter().position(|p| p == &dev.active_profile) {
+                    Some(i) => i as isize,
+                    None if forward => -1,
+                    None => len,
                 };
-                let next = order[next_idx].clone();
-                dev.active_profile = next.clone();
-                Some(next)
+                let step = if forward { 1 } else { -1 };
+                for offset in 1..=len {
+                    let idx = (start + step * offset).rem_euclid(len) as usize;
+                    let candidate = &order[idx];
+                    if !dev.is_profile_hidden(candidate) {
+                        dev.active_profile = candidate.clone();
+                        return Some(candidate.clone());
+                    }
+                }
+                None
             }
         }
     }
@@ -838,12 +880,19 @@ mod tests {
 
     fn sample_config() -> AppConfig {
         let mut kb_default = BTreeMap::new();
-        kb_default.insert("btn_a".into(), Action::SingleKey { vk: VK_RETURN });
+        kb_default.insert(
+            "btn_a".into(),
+            Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            },
+        );
         kb_default.insert(
             "btn_b".into(),
             Action::ModifierChord {
                 modifiers: vec![VK_CONTROL, VK_SHIFT],
                 key: VK_S,
+                label: None,
             },
         );
         kb_default.insert(
@@ -853,6 +902,7 @@ mod tests {
                 args: Some("notes.txt".into()),
                 working_dir: None,
                 hide_window: true,
+                label: None,
             },
         );
 
@@ -862,6 +912,7 @@ mod tests {
             Action::ProfileSwitch {
                 mode: ProfileSwitchMode::NextProfile,
                 target_device: None,
+                label: None,
             },
         );
         kb_gaming.insert(
@@ -871,6 +922,7 @@ mod tests {
                     name: "Default".into(),
                 },
                 target_device: Some("mouse_1".into()),
+                label: None,
             },
         );
         kb_gaming.insert("btn_c".into(), Action::NoChange);
@@ -896,6 +948,7 @@ mod tests {
             }],
             active_profile: "Default".into(),
             profile_order: vec!["Default".into(), "Gaming".into()],
+            hidden_profiles: Vec::new(),
             buttons: vec![
                 ButtonConfig {
                     id: "btn_a".into(),
@@ -947,6 +1000,7 @@ mod tests {
             Action::ProfileSwitch {
                 mode: ProfileSwitchMode::TogglePause,
                 target_device: None,
+                label: None,
             },
         );
         mouse_profiles.insert("Default".into(), mouse_default);
@@ -963,6 +1017,7 @@ mod tests {
             hid_aliases: Vec::new(),
             active_profile: "Default".into(),
             profile_order: vec!["Default".into()],
+            hidden_profiles: Vec::new(),
             buttons: vec![ButtonConfig {
                 id: "side_1".into(),
                 trigger: InputTrigger::Mouse(MouseTrigger::XButton1),
@@ -1064,6 +1119,7 @@ command = "cmd.exe"
                 args: None,
                 working_dir: None,
                 hide_window: true,
+                label: None,
             }
         );
     }
@@ -1121,7 +1177,10 @@ command = "cmd.exe"
 
         assert_eq!(
             cfg.resolve_action("kb_1", mapped_kb),
-            ResolvedAction::Action(Action::SingleKey { vk: VK_RETURN })
+            ResolvedAction::Action(Action::SingleKey {
+                vk: VK_RETURN,
+                label: None,
+            })
         );
         assert_eq!(
             cfg.resolve_action("kb_1", unmapped_kb),
@@ -1368,6 +1427,7 @@ command = "cmd.exe"
                         name: "Default".into(),
                     },
                     target_device: None,
+                    label: None,
                 },
             );
         assert!(cfg.rename_profile("mouse_1", "Default", "Work"));
@@ -1379,6 +1439,7 @@ command = "cmd.exe"
                     name: "Work".into(),
                 },
                 target_device: Some("mouse_1".into()),
+                label: None,
             }
         );
         assert_eq!(
@@ -1388,6 +1449,7 @@ command = "cmd.exe"
                     name: "Work".into(),
                 },
                 target_device: None,
+                label: None,
             }
         );
         assert!(cfg.devices["kb_1"].profiles.contains_key("Default"));
@@ -1464,6 +1526,167 @@ command = "cmd.exe"
         assert_eq!(ids, vec!["btn_1", "btn_2", "btn_3"]);
         assert!(!dev.move_button("btn_3", 1));
         assert!(!dev.move_button("missing", 1));
+    }
+
+    #[test]
+    fn hidden_profiles_skip_on_next_and_prev() {
+        let mut cfg = sample_config();
+        assert!(cfg
+            .devices
+            .get_mut("kb_1")
+            .unwrap()
+            .toggle_profile_hidden("Gaming"));
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::NextProfile),
+            Some("Extra".into())
+        );
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::NextProfile),
+            Some("Default".into())
+        );
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::PrevProfile),
+            Some("Extra".into())
+        );
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::PrevProfile),
+            Some("Default".into())
+        );
+    }
+
+    #[test]
+    fn hidden_profiles_starting_from_hidden_jumps_to_adjacent_visible() {
+        let mut cfg = sample_config();
+        {
+            let dev = cfg.devices.get_mut("kb_1").unwrap();
+            dev.active_profile = "Gaming".into();
+            assert!(dev.toggle_profile_hidden("Gaming"));
+        }
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::NextProfile),
+            Some("Extra".into())
+        );
+        cfg.devices.get_mut("kb_1").unwrap().active_profile = "Gaming".into();
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::PrevProfile),
+            Some("Default".into())
+        );
+    }
+
+    #[test]
+    fn hidden_profiles_all_hidden_is_noop() {
+        let mut cfg = sample_config();
+        {
+            let dev = cfg.devices.get_mut("kb_1").unwrap();
+            for profile in ["Default", "Gaming", "Extra"] {
+                assert!(dev.toggle_profile_hidden(profile));
+            }
+        }
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::NextProfile),
+            None
+        );
+        assert_eq!(
+            cfg.switch_profile("kb_1", &ProfileSwitchMode::PrevProfile),
+            None
+        );
+        assert_eq!(cfg.devices["kb_1"].active_profile, "Default");
+    }
+
+    #[test]
+    fn hidden_profiles_direct_switch_still_works() {
+        let mut cfg = sample_config();
+        cfg.devices
+            .get_mut("kb_1")
+            .unwrap()
+            .toggle_profile_hidden("Gaming");
+        assert_eq!(
+            cfg.switch_profile(
+                "kb_1",
+                &ProfileSwitchMode::DirectProfile {
+                    name: "Gaming".into()
+                },
+            ),
+            Some("Gaming".into())
+        );
+        assert_eq!(cfg.devices["kb_1"].active_profile, "Gaming");
+        assert_eq!(
+            cfg.switch_profile(
+                "kb_1",
+                &ProfileSwitchMode::DirectProfile {
+                    name: "Extra".into()
+                },
+            ),
+            Some("Extra".into())
+        );
+    }
+
+    #[test]
+    fn hidden_profiles_tray_visible_includes_active_hidden_only() {
+        let mut cfg = sample_config();
+        {
+            let dev = cfg.devices.get_mut("kb_1").unwrap();
+            assert!(dev.toggle_profile_hidden("Gaming"));
+            assert!(dev.toggle_profile_hidden("Extra"));
+            assert_eq!(dev.visible_profiles(), vec!["Default".to_string()]);
+            assert_eq!(dev.tray_visible_profiles(), vec!["Default".to_string()]);
+        }
+        assert_eq!(
+            cfg.switch_profile(
+                "kb_1",
+                &ProfileSwitchMode::DirectProfile {
+                    name: "Gaming".into()
+                },
+            ),
+            Some("Gaming".into())
+        );
+        let dev = &cfg.devices["kb_1"];
+        assert_eq!(dev.visible_profiles(), vec!["Default".to_string()]);
+        assert_eq!(
+            dev.tray_visible_profiles(),
+            vec!["Default".to_string(), "Gaming".to_string()]
+        );
+    }
+
+    #[test]
+    fn hidden_profiles_rename_and_serde_backcompat() {
+        let mut cfg = sample_config();
+        assert!(cfg
+            .devices
+            .get_mut("kb_1")
+            .unwrap()
+            .toggle_profile_hidden("Gaming"));
+        assert!(cfg.rename_profile("kb_1", "Gaming", "Play"));
+        let dev = &cfg.devices["kb_1"];
+        assert_eq!(dev.hidden_profiles, vec!["Play".to_string()]);
+        assert!(dev.is_profile_hidden("Play"));
+        assert!(!dev.is_profile_hidden("Gaming"));
+        assert_eq!(
+            dev.visible_profiles(),
+            vec!["Default".to_string(), "Extra".to_string()]
+        );
+
+        let with_hidden = toml::to_string_pretty(&cfg).unwrap();
+        assert!(with_hidden.contains("hidden_profiles"));
+        let round_tripped: AppConfig = toml::from_str(&with_hidden).unwrap();
+        assert_eq!(round_tripped, cfg);
+
+        let plain = sample_config();
+        let plain_toml = toml::to_string_pretty(&plain).unwrap();
+        assert!(!plain_toml.contains("hidden_profiles"));
+
+        let legacy = r#"
+[devices.kb]
+display_name = "KB"
+kind = "winusb_keyboard"
+interface_path = "path"
+active_profile = "Default"
+
+[devices.kb.profiles.Default]
+"#;
+        let parsed: AppConfig = toml::from_str(legacy).unwrap();
+        assert!(parsed.devices["kb"].hidden_profiles.is_empty());
+        assert!(!parsed.devices["kb"].is_profile_hidden("Default"));
     }
 
     #[test]
